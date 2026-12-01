@@ -305,6 +305,8 @@ def _validate(config: dict) -> None:
         if suggestion[key] <= 0:
             raise SettingsError(f"settings_error: suggestion.{key} must be positive")
     usage = config["usage"]
+    if usage["max_event_bytes"] <= 0:
+        raise SettingsError("settings_error: usage.max_event_bytes must be positive")
     if usage["dir"]:
         checked_folder(usage["dir"], "usage.dir")
     if not 1 <= usage["retention_days"] <= 3650:

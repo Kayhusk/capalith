@@ -233,7 +233,7 @@ def _render(status: str, message: str, signal: str, entries: list[dict[str, Any]
 
 def shape(
     store: Any, result: dict[str, Any], detail: str | None, source_ids: Any = None,
-    *, include_redirects: bool = True,
+    *, include_redirects: bool = True, visible_only: bool = False,
 ) -> dict[str, Any]:
     """Return the full record for detail "full", else the short answer with `_text` for the host."""
     config = load_settings()["answer"]
@@ -295,7 +295,8 @@ def shape(
         "status": status,
         "message": message,
         "signal": signal,
-        "candidates": entries + [dict(extra, via="redirect") for extra in extras],
+        "candidates": (entries + [dict(extra, via="redirect") for extra in extras])[:state["shown"]]
+                      if visible_only else entries + [dict(extra, via="redirect") for extra in extras],
         "retrieval": {
             **{key: page[key] for key in ("method", "limit", "offset", "returned", "has_more", "next_offset", "view_id") if key in page},
             "semantic": result.get("semantic", {}).get("status"),

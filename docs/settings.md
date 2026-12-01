@@ -120,6 +120,7 @@ The optional usage log records completed suggestion searches as tool `suggest`. 
 | Key | Default | Meaning |
 |---|---|---|
 | `usage.enabled` | `false` | write the log |
+| `usage.max_event_bytes` | see packaged defaults | positive input and line bound for the optional versioned outcome events; upgrade all settings readers before adding this new override |
 | `usage.dir` | empty | an absolute folder for it; empty means `$XDG_DATA_HOME/capalith/usage` (`~/.local/share/capalith/usage` when unset) |
 | `usage.retention_days` | `30` | lines older than this many days are removed the next time a line is written (1 to 3650) |
 | `usage.skill_names` | `false` | also write the names of the first three results (each name cut to letters, digits, `.`, `_` and `-`) |
@@ -128,7 +129,7 @@ Each line (in `usage.jsonl`) holds: the time in UTC to the second; the tool (`di
 
 The folder is owner-only (folder mode 0700, files 0600, no symbolic link followed). If the folder is not yours or is open to your group or to others, nothing is written. Logging never fails a search and never waits for one: every lock is non-blocking, so while another program is trimming old lines a new line is dropped, not waited for, and a write that fails is dropped too. Each dropped line is counted, and `config_show` shows the count as `usage.write_failures` while the log is on.
 
-`capalith usage` prints one line per day from the log and nothing else: searches, how many used AI ranking, how many were free (by reason), errors, and the median and 95th percentile duration. `capalith usage --json` prints the same as JSON. It needs no catalog (`--config PATH` selects a settings file).
+`capalith usage` prints one line per day from the log and nothing else: searches, how many used AI ranking, how many were free (by reason), errors, and the median and 95th percentile duration. `capalith usage --json` prints the same as JSON. It needs no catalog (`--config PATH` selects a settings file). Versioned outcome rows are excluded from these search counts. The unreleased `usage record`, `usage task TOKEN` and `usage weekly` operations use the same private log; their [separate lifecycle contract](outcomes.md) defines explicit receipts, opaque correlation, owner attestations and the observed-task denominator. A generated suggestion is never inferred to have been shown, opened or reviewed.
 
 What we measured. One machine (shared and busy: load average 5 to 14), Linux, the program pinned to six cores, a 174-skill catalog, three runs of 400 searches each, timing the logging call that follows each search: median 0.18 ms and 95th percentile 0.21 ms, against a search median of 65 ms (about 0.3 percent). A single call occasionally took much longer on this busy machine (13 to 234 ms in about 1 in 1,000 calls, in 2,000-call runs; the first version of the log, without the folder checks, showed the same kind of outliers); we did not find their cause (the machine's load or a slow disk write are the likely ones). Not measured: another machine, a very large log, many servers writing the same folder at the same moment, macOS, or a network file system.
 

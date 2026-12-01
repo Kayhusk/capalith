@@ -150,6 +150,9 @@ def _review(database: Path, source_id: str) -> dict[str, object]:
 
 def _usage_command(argv: Sequence[str], stdout: TextIO, stderr: TextIO) -> int:
     """`capalith usage [--json] [--config PATH]`: the daily counts from the local usage log, and nothing else."""
+    if list(argv)[:1] and argv[0] in ("record", "task", "weekly"):
+        from capalith.outcomes import command
+        return command(argv, sys.stdin, stdout, stderr)
     parser = argparse.ArgumentParser(prog="capalith usage", description="Daily counts from the local usage log (usage.* settings).")
     parser.add_argument("--json", action="store_true", help="print the days as JSON")
     parser.add_argument("--config", metavar="PATH", help="absolute user settings file")

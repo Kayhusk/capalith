@@ -212,6 +212,73 @@ def record_search(tool: str, started: float, result: dict[str, Any] | None = Non
             _failures += 1
 
 
+def append_event(event: dict[str, Any]) -> bool:
+    """Append an already validated lifecycle event through the existing private log. Never waits or raises."""
+    global _failures
+    try:
+        settings = load_settings()["usage"]
+        if not settings["enabled"]:
+            return False
+        directory = folder()
+        now = datetime.now(timezone.utc)
+        descriptor = _open_folder(directory, create=True)
+        try:
+            record = {"t": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "id": _install_id(directory, descriptor), **event}
+            data = (json.dumps(record, separators=(",", ":"), allow_nan=False) + "\n").encode()
+            if len(data) > settings["max_event_bytes"]:
+                raise ValueError("event exceeds configured bound")
+            _trim(descriptor, settings["retention_days"], now)
+            _append(descriptor, data)
+        finally:
+            os.close(descriptor)
+        return True
+    except Exception:
+        with _lock:
+            _failures += 1
+        return False
+
+
+def decode_record(data: bytes | str) -> Any:
+    """Decode one record without silently choosing a winner for duplicate JSON fields."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate field")
+            result[key] = value
+        return result
+    return json.loads(data, object_pairs_hook=unique)
+
+
+def read_records():
+    """Yield bounded JSON records, or None for a malformed line. Never creates a folder or file."""
+    limit = load_settings()["usage"]["max_event_bytes"]
+    try:
+        descriptor = _open_folder(folder(), create=False)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            reader = _open(LOG_NAME, os.O_RDONLY, descriptor)
+        except FileNotFoundError:
+            return
+    finally:
+        os.close(descriptor)
+    with os.fdopen(reader, "rb") as handle:
+        while data := handle.readline(limit + 1):
+            if len(data) > limit:
+                while data and not data.endswith(b"\n"):
+                    data = handle.readline(limit + 1)
+                yield None
+                continue
+            try:
+                record = decode_record(data)
+                yield record if isinstance(record, dict) else None
+            except (ValueError, UnicodeError):
+                yield None
+
+
 def _percentile(sorted_values: list[int], fraction: float) -> int:
     rank = max(1, -(-int(fraction * 100) * len(sorted_values) // 100))   # nearest rank, whole numbers
     return sorted_values[min(rank, len(sorted_values)) - 1]
@@ -240,6 +307,8 @@ def summarize(directory: Path | None = None) -> dict[str, Any]:
             for text in handle:
                 try:
                     line = json.loads(text)
+                    if isinstance(line, dict) and "event" in line:
+                        continue
                     day = line["t"][:10]
                     path, reason, ms = line["path"], line["reason"], int(line["ms"])
                     failed = line["error"] != "none"

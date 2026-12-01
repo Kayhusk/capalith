@@ -18,6 +18,8 @@ For an existing manually managed catalog, `capalith-mcp --db PATH` preserves the
 
 The portable skill remains at `capalith/skills/capalith` inside the installed Python package. Installing the package does not install or activate a native skill in an agent host.
 
+The unreleased optional outcome commands add explicit host/reviewer observations to the same local usage log. `suggest --task-id TOKEN` records generation; `usage record` accepts versioned attestations, `usage task TOKEN` exposes opaque correlation, and `usage weekly` reports confirmed fitting-skill tasks over observed task starts. It never infers shown/opened/reviewed from a search or a pass alone, and installs no collector or host wiring. Logging stays off by default; raw task text and paths are excluded, duplicates are counted once, and missing evidence stays unknown. See the [outcome contract](https://github.com/Kayhusk/capalith/blob/main/docs/outcomes.md).
+
 After model provisioning, indexing and the free semantic search path run locally. AI ranking is available for explicit searches with your own TypeSafe API key or a host-managed transport. It supports abstention and local fallback for missing configuration, errors or timeout. Results state which path answered. If the local model becomes unavailable, SQLite BM25 handles the free query. The package has no optional feature extras.
 
 ## Bring your own TypeSafe key
