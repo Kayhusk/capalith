@@ -34,6 +34,8 @@ PYTHONWARNINGS=error python -m unittest discover -s tests -v
 
 ## What a change needs
 
+For an exact development wheel, use the declared build backend and native fixed timestamps; [the reproducible-wheel recipe](docs/building.md) gives both the normal PEP 517 frontend command and a checked direct-backend command when the backend is already installed. Do not compare version strings alone or rewrite a built archive to make its hash match.
+
 1. **A test** for any change in behaviour: it fails without your change and passes with it. Put it in `tests/`, in the style of the neighbouring tests (standard `unittest`, no new test framework). A pull request that only changes documentation needs no test; say so in the description.
 2. **The whole suite green** with the command above.
 3. **Docs and changelog** updated where behaviour changes (see above). Write for a person who has never seen the project; say what you measured and what you did not check.

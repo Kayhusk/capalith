@@ -54,6 +54,8 @@ Capalith installs no hook. The host operator owns wiring, timeout, catalog selec
 
 With local usage logging enabled, a host can pass an opaque `--task-id TOKEN` to `capalith suggest` and correlate the generated hint through `capalith usage task TOKEN`. The normal hint stays plain text. The host separately records task starts, hints shown and skills opened; the review owner records its existing proof's verdict and an explicit assessment of skill fit. Capalith observes none of those external actions itself.
 
+The token is unique per task; a hash of a durable host task id is fine. Never derive it from task text, account/session identity or a secret. Review revisions cover the whole task: each new revision must restate evidence for all still-relevant opened skills, or omitted skills become unknown. Outcome unknown also includes no observed skill use. If saving generation fails, stderr reports `suggestion_observation_unrecorded: 1` without failing the hint; this is an invocation count, not a durable weekly drop total.
+
 `capalith usage record` accepts one strict, versioned JSON observation on stdin. The existing private usage log stores opaque task/bundle references, status and numeric confidence, never task text or paths. Logging remains off by default, best effort and subject to its existing retention. Concurrent retries may append duplicate rows; reports count an identical event once. A failed write returns an explicit unconfirmed receipt, not a claim of delivery.
 
 `capalith usage weekly --week YYYY-MM-DD` reports confirmed fitting-skill tasks divided by observed task starts for that Monday's UTC week. Confirmation needs the matching generated, shown, opened and latest review evidence, with both a pass and an explicit fit. A pass alone does not prove fit. Missing or contradictory evidence stays unknown; no observed tasks means no rate, and the report makes no claim about uninstrumented tasks. `--json` includes stage and evidence-quality counts. Daily search counts keep their existing meaning.
@@ -88,6 +90,8 @@ To see which version a command runs, use `capalith --version`, `capalith-mcp --v
 This installs the CLI, MCP server, bundled guidance, and semantic-search dependencies in an isolated environment. Provisioning downloads and verifies the pinned local model once. Indexing and the free search path then run locally. Enable AI ranking with your own TypeSafe key or a host-managed transport; otherwise the free ranking answers. See [ranking configuration and data flow](docs/ranking.md). The full install includes every shipped capability; there are no optional feature extras. SQLite BM25 remains the fallback if the local model is unavailable, not a reduced installation tier.
 
 In an existing Python environment, `python3 -m pip install .` installs the same package. Do not install Capalith's dependencies into an agent host's own environment.
+
+To rebuild a reviewed development wheel with matching bytes, use the [declared backend and fixed-timestamp recipe](docs/building.md). Its scoped check distinguishes archive timestamps from changed product files; no shared installation or release is performed by that recipe.
 
 ### Connect your agent
 
@@ -255,9 +259,11 @@ capalith-mcp --source /absolute/path/to/skills
 capalith-mcp --git https://example.com/skills.git refs/heads/main
 ```
 
-These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `ready`, or `setup_failed`) without preparing a catalog. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
+These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `preparing`, `ready`, or `setup_failed`) without preparing a catalog. During preparation, including automatic mode's first index, it answers without waiting or opening the unfinished catalog: the database path is absent and the source inventory is not yet available. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
 
 Each connection refreshes this explicit selection at its first catalog call. Git preparation may fetch the configured ref; local preparation needs no network. Restart these connections to pick up later source changes. A failed refresh returns a tool error and leaves the connection available; it never serves the old catalog or automatically retries indexing. Correct the cause and reconnect to try again. `automatic_behavior.source_scan` and `automatic_refresh` report `first_catalog_call_per_connection`. Use `--db` below for manual source lifecycle control.
+
+A generic first-call failure keeps `catalog_setup_failed` and names the safe checks: selected source paths, Git URL/ref, and writable catalog storage outside the sources. It does not echo the underlying exception. Specific settings, link and newer-catalog errors retain their own messages. Normal MCP cancellation waits for the already-running preparation thread and retains its result for the next request; it does not start another index. If a hard task cancellation interrupts that wait, the connection records `catalog_setup_cancelled` and requires reconnecting, so an abandoned thread cannot be followed by another preparation in the same connection. Automatic mode retains its explicit `index_skills` recovery operation.
 
 ### Count your own usage (off by default)
 

@@ -224,6 +224,22 @@ class SuggestTests(unittest.TestCase):
         self.assertFalse(self.database.exists())
         self.assertIn("prepare a catalog", result.stderr)
 
+    def test_diagnostics_distinguish_catalog_timeout_output_and_task_token(self):
+        missing = self.run_command("zeta", "--db", str(self.root / "absent.sqlite3"))
+        self.assertTrue(missing.stderr.startswith("suggestion_catalog_unavailable:"), missing.stderr)
+        self.configure("[suggestion]\ntimeout_seconds=0.000001\n")
+        timed = self.run_command("zeta")
+        self.assertTrue(timed.stderr.startswith("suggestion_timeout:"), timed.stderr)
+        self.configure("[suggestion]\nmax_output_bytes=16\n")
+        output = self.run_command("zeta")
+        self.assertTrue(output.stderr.startswith("suggestion_output_limit:"), output.stderr)
+        self.configure()
+        token = self.run_command("zeta", "--task-id", "private-token-value")
+        self.assertTrue(token.stderr.startswith("suggestion_invalid_task:"), token.stderr)
+        self.assertNotIn("private-token-value", token.stderr)
+        for result in (missing, timed, output, token):
+            self.assertEqual((0, ""), (result.returncode, result.stdout))
+
 
 if __name__ == "__main__":
     unittest.main()

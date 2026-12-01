@@ -89,11 +89,11 @@ def record(value: Any, *, internal: bool = False) -> dict[str, Any]:
     return {"recorded": saved, "event_id": identity, "reason": "recorded" if saved else "unavailable"}
 
 
-def record_suggestion(task_id: str, result: dict[str, Any], status: str, count: int) -> None:
-    """Generation is not display. Failures of this optional observation cannot fail the hint."""
+def record_suggestion(task_id: str, result: dict[str, Any], status: str, count: int) -> int:
+    """Return the number of generated observations not saved (zero or one); never fail the hint."""
     try:
         if not usage.enabled() or count == 0:
-            return
+            return 0
         candidates = result["candidates"][:count]
         first = candidates[0].get("score", {})
         none = result.get("ranking", {}).get("none_probability")
@@ -101,10 +101,11 @@ def record_suggestion(task_id: str, result: dict[str, Any], status: str, count: 
                     "status": status, "path": result.get("ranking", {}).get("path", "free"),
                     "confidence": {"first": first.get("ai_relevance"), "fits": 1 - none if none is not None else None,
                                    "semantic": result.get("semantic", {}).get("best_similarity")}}
-        record({"v": 1, "event": "suggested", "suggestion_id": _hash(identity), **identity}, internal=True)
+        receipt = record({"v": 1, "event": "suggested", "suggestion_id": _hash(identity), **identity}, internal=True)
+        return int(not receipt["recorded"] and receipt["reason"] != "disabled")
     except Exception:
-        # The generated hint still has its ordinary search log and nonblocking behavior.
-        return
+        # Report the lost observation across the worker boundary without writing to a failing log.
+        return 1
 
 
 def _read() -> tuple[list[dict[str, Any]], int, int]:

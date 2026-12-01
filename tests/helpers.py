@@ -5,6 +5,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from capalith.store import Store
 
+CATALOG_SETUP_MESSAGE = ("catalog_setup_failed: Check selected source paths, Git URL/ref, and writable XDG_DATA_HOME "
+                         "or storage.data_dir outside the sources. Correct the cause and reconnect.")
+
 
 def make_skill(root: Path, name: str = "demo", resource: bytes = b"v1") -> Path:
     bundle = root / name

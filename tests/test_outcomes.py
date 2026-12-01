@@ -3,6 +3,7 @@ from __future__ import annotations
 import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -311,6 +312,33 @@ def call(body, *, timeout, **context):
         self.assertEqual(before, preserved.read_bytes())
         result = self.command("usage", "task", TASK)
         self.assertEqual(1, result.returncode)
+
+    def test_failed_generated_observation_is_counted_without_failing_the_hint(self):
+        self.task()
+        descriptor = os.open(self.root / "data/capalith/usage/usage.lock", os.O_RDWR)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.command("suggest", "--db", str(self.database), "--task-id", TASK, payload="outcome-fixture")
+            self.assertEqual(0, result.returncode)
+            self.assertIn("exact:", result.stdout)
+            self.assertIn("suggestion_observation_unrecorded: 1", result.stderr)
+            self.assertNotIn(TASK, result.stderr)
+        finally:
+            os.close(descriptor)
+        self.assertEqual([], json.loads(self.command("usage", "task", TASK).stdout)["suggestions"])
+        self.assertEqual((0, 1), (self.report()["confirmed_fitting_tasks"], self.report()["outcome_unknown_tasks"]))
+
+    def test_hash_of_a_durable_host_task_identifier_is_a_valid_token(self):
+        token = hashlib.sha256(b"synthetic-first-queue-row").hexdigest()[:32]
+        self.record("task", task_id=token, started_at=self.started)
+        for _ in range(2):
+            result = self.command("suggest", "--db", str(self.database), "--task-id", token, payload="outcome-fixture")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("exact:", result.stdout)
+        suggestions = json.loads(self.command("usage", "task", token).stdout)["suggestions"]
+        self.assertEqual(1, len(suggestions))
+        self.assertEqual(token, suggestions[0]["task_id"])
+        self.assertEqual(1, self.report()["observed_tasks"])
 
 
 if __name__ == "__main__":

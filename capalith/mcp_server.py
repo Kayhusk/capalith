@@ -31,6 +31,10 @@ from capalith.settings import SettingsError, defaults, load_settings, settings_s
 from capalith.textsafe import visible
 
 _DIGEST_PATTERN = "^sha256:[0-9a-f]{64}$"
+_SETUP_FAILED = ("catalog_setup_failed: Check selected source paths, Git URL/ref, and writable XDG_DATA_HOME "
+                 "or storage.data_dir outside the sources. Correct the cause and reconnect.")
+_SETUP_CANCELLED = ("catalog_setup_cancelled: Preparation was interrupted. This connection will not retry; "
+                    "reconnect to prepare the catalog again.")
 _RELATIONSHIP_TYPES = [
     "requires",
     "complements",
@@ -323,6 +327,7 @@ def create_server(
         raise ValueError("deferred preparation requires an unprepared managed catalog")
     agent_managed = database is None and not managed
     setup_error: str | None = None
+    preparing = False
     catalog_lock = anyio.Lock()
     selected_paths: list[Path] | None = None
     selected_workspace: Path | None = None
@@ -372,10 +377,23 @@ def create_server(
     ) -> types.ListToolsResult:
         return types.ListToolsResult(tools=tools)
 
+    def catalog_report(value: dict[str, Any], current: Path | None, state: str) -> dict[str, Any]:
+        value["catalog"] = {"database_path": str(current) if current else None,
+                            "mode": "agent_managed" if agent_managed else "managed", "state": state}
+        refresh = "context_change_only" if agent_managed else "first_catalog_call_per_connection"
+        value["automatic_behavior"] = ({"source_discovery": "documented_host_locations",
+                                        "source_scan": "first_discover_or_context_change_or_index_skills",
+                                        "automatic_refresh": refresh} if agent_managed else
+                                       {"automatic_refresh": refresh, "discovery": "operator_invoked", "source_scan": refresh})
+        value["capabilities"]["automatic_refresh"] = refresh
+        if agent_managed:
+            value["capabilities"]["agent_indexing"] = "available"
+        return value
+
     async def perform_call(
         _context: object, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        nonlocal database, selected_paths, selected_workspace, selected_homes, selected_extras, selected_source_config, setup_attempted, setup_error
+        nonlocal database, selected_paths, selected_workspace, selected_homes, selected_extras, selected_source_config, setup_attempted, setup_error, preparing
         name = params.name
         if name not in validators:
             raise MCPError(types.METHOD_NOT_FOUND, "Unknown tool")
@@ -385,19 +403,33 @@ def create_server(
             errors = list(validators[name].iter_errors(arguments))
             if errors:
                 return _failure("invalid_request")
+            if name == "config_show" and database is None and (preparing or catalog_lock.locked()):
+                # Never open a partially prepared catalog or wait for its index lock.
+                value = catalog_report(_configuration_report(None), None, "preparing" if preparing else "not_indexed")
+                if agent_managed:
+                    value["source_discovery"] = {"sources": [], "warnings": ["preparation_in_progress" if preparing else "catalog_busy"]}
+                return _success(value)
             async with catalog_lock:
                 if managed and database is None and name != "config_show":
                     # The MCP handshake and tool discovery never wait for a scan or its cross-process lock.
                     # A failed refresh must not expose a previous catalog or silently retry the work.
                     if setup_error is None:
+                        preparing = True
                         try:
                             if prepare is None:
                                 raise ValueError("missing catalog preparation")
                             database = await run_sync(prepare)
+                        except anyio.get_cancelled_exc_class():
+                            # Normal SDK cancellation is shielded by run_sync until completion.
+                            # A hard task cancellation must not launch a second thread on the next request.
+                            setup_error = _SETUP_CANCELLED
+                            raise
                         except (StoreSchemaNewer, StoreLinkRefused, SettingsError) as error:
                             setup_error = str(error)
                         except Exception:
-                            setup_error = "catalog_setup_failed"
+                            setup_error = _SETUP_FAILED
+                        finally:
+                            preparing = False
                     if setup_error is not None:
                         return _failure(setup_error)
                 if agent_managed:
@@ -436,13 +468,14 @@ def create_server(
                         database = None
                         setup_attempted = True
                         searched = None
+                        preparing = True
                         try:
                             if roots is None:
                                 discovery = await run_sync(lambda: discover_sources(selected_workspace, selected_homes, selected_extras))
                                 warnings = discovery["warnings"]
                                 assert isinstance(warnings, list)
                                 if "source_unavailable:extra" in warnings:
-                                    return _failure("catalog_setup_failed")
+                                    return _failure(_SETUP_FAILED)
                                 searched = discovery["searched"]
                                 discovered = discovery["sources"]
                                 assert isinstance(discovered, list)
@@ -453,7 +486,9 @@ def create_server(
                         except (StoreSchemaNewer, StoreLinkRefused) as error:
                             return _failure(str(error))        # fixed texts: two numbers, or the owner's own link, escaped
                         except Exception:
-                            return _failure("catalog_setup_failed")
+                            return _failure(_SETUP_FAILED)
+                        finally:
+                            preparing = False
                     if name == "index_skills":
                         name = "config_show"
                     else:
@@ -462,25 +497,13 @@ def create_server(
                 if agent_managed and name == "config_show":
                     value = await run_sync(lambda: _configuration_report(database))
                     artifacts = await run_sync(Store(database, read_only=True).list_artifacts) if database else []
-                    value["catalog"] = {
-                        "mode": "agent_managed", "state": "ready" if database else "not_indexed",
-                        "database_path": str(database) if database else None,
-                        "present_artifacts": sum(bool(a["present"]) for a in artifacts),
-                    }
+                    value = catalog_report(value, database, "ready" if database else "not_indexed")
+                    value["catalog"]["present_artifacts"] = sum(bool(a["present"]) for a in artifacts)
                     value["source_discovery"] = (
                         {"sources": [{"path": str(p), "origins": ["explicit"]} for p in selected_paths],
                          "warnings": []} if selected_paths is not None else
                         await run_sync(lambda: discover_sources(selected_workspace, selected_homes, selected_extras))
                     )
-                    value["automatic_behavior"] = {
-                        "source_discovery": "documented_host_locations",
-                        "source_scan": "first_discover_or_context_change_or_index_skills",
-                        "automatic_refresh": "context_change_only",
-                    }
-                    capabilities = value["capabilities"]
-                    assert isinstance(capabilities, dict)
-                    capabilities["agent_indexing"] = "available"
-                    capabilities["automatic_refresh"] = "context_change_only"
                     return _success(value)
                 active_database = database
                 if active_database is None and not (managed and name == "config_show"):
@@ -488,18 +511,7 @@ def create_server(
                 value = await run_sync(lambda: _configuration_report(None) if active_database is None
                                        else _store_call(active_database, name, arguments))
             if name == "config_show" and managed:
-                value["catalog"] = {
-                    "database_path": str(database) if database else None, "mode": "managed",
-                    "state": "ready" if database else "setup_failed" if setup_error else "not_indexed",
-                }
-                value["automatic_behavior"] = {
-                    "automatic_refresh": "first_catalog_call_per_connection",
-                    "discovery": "operator_invoked",
-                    "source_scan": "first_catalog_call_per_connection",
-                }
-                capabilities = value["capabilities"]
-                assert isinstance(capabilities, dict)
-                capabilities["automatic_refresh"] = "first_catalog_call_per_connection"
+                value = catalog_report(value, database, "ready" if database else "setup_failed" if setup_error else "not_indexed")
             return _success(value)
         except SettingsError as error:
             return _failure(str(error))
