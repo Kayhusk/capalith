@@ -57,6 +57,15 @@ class FakeStore:
 
 
 class JudgeTests(unittest.TestCase):
+    def test_local_score_jitter_is_quiet_by_default_and_a_custom_boundary_can_flip(self):
+        scores = (0.753201048, 0.753221436)
+        records = [result([candidate("task-helper", name_hits=1, similarity=score)], query="task") for score in scores]
+        self.assertEqual(["possible", "possible"], [answer.judge(r, CONFIG)[0] for r in records])
+        custom = {**CONFIG, "good_from": 0.75321}
+        self.assertEqual(["possible", "good"], [answer.judge(r, custom)[0] for r in records])
+        for record in records:
+            record["query_terms"] = ["task", "helper"]
+        self.assertEqual(["exact", "exact"], [answer.judge(r, custom)[0] for r in records])
     def test_doubtful_ai_choice_is_possible_in_the_agent_answer(self):
         record = result([candidate("first"), candidate("second")])
         record["ranking"] = {"path": "ai", "none_probability": 0.05}
@@ -109,6 +118,14 @@ class JudgeTests(unittest.TestCase):
 
 
 class AIStatusTests(unittest.TestCase):
+    def test_unchanged_ai_probabilities_ignore_local_score_jitter(self):
+        statuses = []
+        for score in (0.753201048, 0.753221436):
+            record = self.ranked()
+            record["candidates"][0]["score"]["semantic_similarity"] = score
+            record["semantic"]["best_similarity"] = score
+            statuses.append(answer.judge(record, {**CONFIG, "good_from": 0.75321})[0])
+        self.assertEqual(["good", "good"], statuses)
     def ranked(self, first=0.95, second=0.02, none=0.02):
         record = result([candidate("first"), candidate("second")])
         record["ranking"] = {"path": "ai", "none_probability": none}

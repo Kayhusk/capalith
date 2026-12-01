@@ -24,7 +24,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from capalith.catalog import skill_markdown_body
-from capalith._ranking_errors import RankingUnavailable
+from capalith._ranking_errors import RankingOutputLimit, RankingUnavailable
 from capalith.settings import RANKING_KEYS, SettingsError, checked_folder, load_settings, load_settings_file
 
 
@@ -308,7 +308,7 @@ def _exchange(
                                 continue
                             output.extend(chunk)
                             if len(output) > limit:
-                                raise RankingUnavailable("provider_error")
+                                raise RankingOutputLimit("provider_error")
             code = child.wait(timeout=max(0, deadline - time.monotonic()))
             return subprocess.CompletedProcess(command, code, bytes(output))
         except BaseException:
