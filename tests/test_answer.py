@@ -57,6 +57,18 @@ class FakeStore:
 
 
 class JudgeTests(unittest.TestCase):
+    def test_doubtful_ai_choice_is_possible_in_the_agent_answer(self):
+        record = result([candidate("first"), candidate("second")])
+        record["ranking"] = {"path": "ai", "none_probability": 0.05}
+        record["candidates"][0]["score"]["ai_relevance"] = 0.4
+        record["candidates"][1]["score"]["ai_relevance"] = 0.2
+        before = copy.deepcopy(record)
+        shaped = answer.shape(FakeStore([]), record, "short")
+        self.assertEqual("possible", shaped["status"])
+        self.assertTrue(shaped["_text"].startswith("possible: Possible match."))
+        self.assertEqual(["first", "second"], [c["name"] for c in shaped["candidates"]])
+        self.assertEqual(before, record, "status must not change the ranking record")
+
     def test_each_status_comes_from_today_s_signals_in_one_function(self):
         meaning = candidate("pdf-filler", similarity=0.8)
         self.assertEqual("exact", answer.judge(result([candidate("pdf-filler")], query="pdf filler"), CONFIG)[0])
@@ -94,6 +106,72 @@ class JudgeTests(unittest.TestCase):
         # and a near tie behind a first place with a name or description hit stays good
         words = [candidate("a-one", similarity=0.80), candidate("b-two", similarity=0.79)]
         self.assertEqual("possible", answer.judge(result(words), CONFIG)[0])
+
+
+class AIStatusTests(unittest.TestCase):
+    def ranked(self, first=0.95, second=0.02, none=0.02):
+        record = result([candidate("first"), candidate("second")])
+        record["ranking"] = {"path": "ai", "none_probability": none}
+        for entry, probability in zip(record["candidates"], (first, second)):
+            entry["score"]["ai_relevance"] = probability
+        return record
+
+    def test_good_needs_strong_selection_and_verification(self):
+        for first, none, expected in ((0.95, 0.02, "good"), (0.9, 0.1, "good"),
+                                      (0.899, 0.02, "possible"), (0.95, 0.1001, "possible")):
+            with self.subTest(first=first, none=none):
+                record = self.ranked(first=first, none=none)
+                # A free-search refusal setting must never suppress an AI result.
+                record["semantic"]["best_similarity"] = 0.1
+                self.assertEqual(expected, answer.judge(record, {**CONFIG, "refuse_below": 0.99})[0])
+
+    def test_near_tie_is_close_even_when_verification_says_a_skill_fits(self):
+        record = self.ranked(first=0.42, second=0.4, none=0.0)
+        shaped = answer.shape(FakeStore([]), record, "short")
+        self.assertEqual("close", shaped["status"])
+        self.assertTrue(shaped["_text"].startswith("close: Close matches;"))
+        self.assertEqual(["first", "second"], [c["name"] for c in shaped["candidates"]])
+
+    def test_incomplete_ai_signals_do_not_claim_good(self):
+        for missing in ("first", "second", "none"):
+            with self.subTest(missing=missing):
+                record = self.ranked()
+                if missing == "none":
+                    del record["ranking"]["none_probability"]
+                else:
+                    del record["candidates"][0 if missing == "first" else 1]["score"]["ai_relevance"]
+                self.assertEqual("possible", answer.judge(record, CONFIG)[0])
+
+    def test_exact_name_is_a_name_claim_and_an_abstention_stays_no_match(self):
+        exact = self.ranked(first=0.2, none=0.2)
+        exact["query_terms"] = ["first"]
+        self.assertEqual(("exact", "name equals the query"), answer.judge(exact, CONFIG))
+        empty = {**self.ranked(), "candidates": []}
+        self.assertEqual(("no_match", "nothing matched"), answer.judge(empty, CONFIG))
+
+    def test_ai_settings_do_not_change_a_free_answer(self):
+        record = result([candidate("first", similarity=0.8)])
+        record["ranking"] = {"path": "free", "reason": "not_configured"}
+        expected = ("possible", "a query word is in the name or description; nothing confirms it")
+        self.assertEqual(expected, answer.judge(record, CONFIG))
+        self.assertEqual(expected, answer.judge(record, {**CONFIG, "ai_good_from": 0.0, "ai_close_margin": 1.0}))
+
+    def test_owner_can_configure_ai_status_without_changing_the_order(self):
+        from capalith.settings import load_settings
+        record = self.ranked(first=0.52, second=0.43)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
+            path.write_text("[answer]\nai_good_from = 0.5\nai_close_margin = 0.05\n")
+            path.chmod(0o600)
+            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(path)}):
+                self.assertEqual("good", answer.judge(record, load_settings()["answer"])[0])
+        self.assertEqual("close", answer.judge(record, CONFIG)[0])
+
+    def test_invalid_ai_thresholds_are_rejected(self):
+        for key in ("ai_good_from", "ai_close_margin"):
+            for bad in (-0.1, 1.1, True, "0.9", None, 1, float("nan"), float("inf")):
+                with self.subTest(key=key, value=bad), self.assertRaises(SettingsError):
+                    _validate_answer({**CONFIG, key: bad})
 
 
 class ShapeTests(unittest.TestCase):

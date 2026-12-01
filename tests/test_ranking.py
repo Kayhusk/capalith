@@ -85,6 +85,21 @@ def call(body, *, timeout, **context):
 
 @patch.dict(os.environ, {"CAPALITH_SEMANTIC_MODEL": "/missing-capalith-test-model"})
 class RankingTests(unittest.TestCase):
+    def test_agent_status_uses_both_ai_signals_without_another_provider_call(self):
+        from capalith import answer
+        with self.setup_search() as (root, store, _, _):
+            record = store.discover("common", limit=3)
+            before = json.dumps(record, sort_keys=True)
+            calls = (root / "calls").read_bytes()
+            self.assertEqual("ai", record["ranking"]["path"])
+            # Selection favors zeta, but verification is less than 90% sure
+            # that any skill fits. It must not label that a good match.
+            shaped = answer.shape(store, record, "short")
+            self.assertEqual("possible", shaped["status"])
+            self.assertEqual(["zeta", "beta", "alpha"], [c["name"] for c in shaped["candidates"]])
+            self.assertEqual(before, json.dumps(record, sort_keys=True))
+            self.assertEqual(calls, (root / "calls").read_bytes())
+
     def test_excess_worker_output_is_stopped_before_it_is_all_consumed(self):
         with self.setup_search("flood_output", timeout=.5) as (root, store, _, _):
             result = store.discover("common")

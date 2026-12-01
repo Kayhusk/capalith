@@ -37,7 +37,7 @@ def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
     """(status, signal). Replace this function to change what each status means.
 
     Order: an empty result, an exact name, an accepted AI result, then the local `answer.refuse_below` gate.
-    `good` is shown only where something judged the result: the AI ranking chose it, or the user set
+    `good` requires sufficiently strong AI probabilities, or the user set
     `answer.good_from` and the meaning score is at or above it and a query word is in the name or
     description (a common word in the description does not count: `answer.hide_words`). On the free search alone, that is `possible`: on the
     development sets today's "good" was on a wrong first result or a no-answer task as often as on a
@@ -53,7 +53,23 @@ def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
     if tuple(dict.fromkeys(_words(str(top["name"])))) == tokens:
         return "exact", "name equals the query"
     if result.get("ranking", {}).get("path") == "ai":
-        return "good", "the AI ranking chose it"   # an accepted AI result outranks the local gate, which is for free results
+        # These are separate judgments: the broad comparison picks the first
+        # skill; verification only says whether any shortlisted skill fits.
+        # Neither a weak comparison nor a strong presence vote alone is good.
+        probability = top["score"].get("ai_relevance")
+        none = result["ranking"].get("none_probability")
+        if probability is None or none is None:
+            return "possible", "AI probabilities are unavailable; the first choice is unconfirmed"
+        if len(candidates) > 1:
+            other = candidates[1]["score"].get("ai_relevance")
+            if other is None:
+                return "possible", "the AI runner-up probability is unavailable; the first choice is unconfirmed"
+            if abs(probability - other) <= config["ai_close_margin"]:
+                return "close", "the first two AI probabilities are within answer.ai_close_margin"
+        threshold = config["ai_good_from"]
+        if probability >= threshold and 1 - none >= threshold:
+            return "good", f"AI first-choice probability {probability:g} and verification non-none probability {1 - none:g} meet answer.ai_good_from {threshold:g}"
+        return "possible", f"AI first-choice probability {probability:g} or verification non-none probability {1 - none:g} is below answer.ai_good_from {threshold:g}"
     best = result.get("semantic", {}).get("best_similarity")
     if config["refuse_below"] and best is not None and best < config["refuse_below"]:
         return "no_match", f"best meaning score {best:.3f} is below answer.refuse_below {config['refuse_below']:g}"

@@ -53,6 +53,8 @@ The first Choice compares the descriptions of the skills it is given: every sear
 
 Before the first provider call the list is cut until all three of these fit: the first request and the second request (counted as if the `shortlist` largest skills in the list, by description plus instruction excerpt, were verified) each under `max_request_bytes`, and the worker's own payload under `max_cache_bytes`. So no paid call is spent on a search whose second request could not be sent.
 
+The answer status uses those existing probabilities locally. `good` requires a strong first-choice probability and a strong verification probability that some offered skill fits. Near ties read `close`; doubtful or missing signals read `possible`. Verification does not measure whether the first skill itself fits. The thresholds belong to [`answer.ai_good_from` and `answer.ai_close_margin`](settings.md#the-agents-answer). No extra data or request goes to the provider, and neither order nor abstention changes. A strong model signal can still be wrong.
+
 When the meaning side of the free search is not in use (the meaning index is off, not built yet or out of date, or the model is unavailable), the free order holds only the skills the word search found, and a search with no word hit sends nothing and the free search answers (`empty_roster`) if the catalog is larger than `wide_candidates`; a catalog that fits is still sent whole. The word search reads each skill's name, description and instructions in `SKILL.md` and the file paths and text of its other stored files, so on a large catalog a task that matches a skill only by meaning can be missed while the meaning side is off.
 
 ## Deadline, fallback and continuation

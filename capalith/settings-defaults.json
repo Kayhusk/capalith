@@ -185,6 +185,8 @@
       "before"
     ],
     "close_margin": 0.02,
+    "ai_close_margin": 0.1,
+    "ai_good_from": 0.9,
     "redirects": true,
     "max_redirects": 2,
     "messages": {

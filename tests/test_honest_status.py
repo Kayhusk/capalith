@@ -40,7 +40,7 @@ class StatusTests(unittest.TestCase):
             record = result([candidate("pdf-filler", similarity=similarity)])
             self.assertEqual("possible", answer.judge(record, CONFIG)[0], similarity)
 
-    def test_good_needs_the_ai_ranking_or_a_meaning_score_at_the_users_good_from(self):
+    def test_good_needs_strong_ai_signals_or_a_meaning_score_at_the_users_good_from(self):
         record = result([candidate("pdf-filler", similarity=0.70)])
         self.assertEqual("good", answer.judge(record, with_good_from(0.70))[0])
         self.assertEqual("possible", answer.judge(result([candidate("pdf-filler", similarity=0.69)]), with_good_from(0.70))[0])
@@ -48,9 +48,12 @@ class StatusTests(unittest.TestCase):
         # a high score without a word in the name or description is not good either
         bare = candidate("pdf-filler", similarity=0.95, name_hits=0, description_hits=0)
         self.assertEqual("weak", answer.judge(result([bare]), with_good_from(0.70))[0])
-        # where the AI ranking chose, its answer stands
+        # A strong AI choice stands; merely taking the AI path is not evidence.
         ranked = result([candidate("pdf-filler", similarity=None)])
         ranked["ranking"] = {"path": "ai"}
+        self.assertEqual("possible", answer.judge(ranked, CONFIG)[0])
+        ranked["candidates"][0]["score"]["ai_relevance"] = 0.95
+        ranked["ranking"]["none_probability"] = 0.02
         self.assertEqual("good", answer.judge(ranked, CONFIG)[0])
         # and when it found nothing there is no candidate: no match
         self.assertEqual("no_match", answer.judge({**result([]), "ranking": {"path": "ai", "abstained": True}}, CONFIG)[0])
