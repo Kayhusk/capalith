@@ -448,7 +448,8 @@ class AnswerThroughMcpTests(unittest.TestCase):
                         await session.initialize()
                         tools = {tool.name: tool for tool in (await session.list_tools()).tools}
                         description = tools["discover"].description
-                        self.assertTrue(description.startswith("Find the skill for the task you are about to start."))
+                        for trigger in ("new to you", "before building", "when stuck", "second failed fix"):
+                            self.assertIn(trigger, description)
                         self.assertIn("Don't call it to install a skill", description)
                         self.assertEqual(["full", "short"], sorted(tools["discover"].input_schema["properties"]["detail"]["enum"]))
 
