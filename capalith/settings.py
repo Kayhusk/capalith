@@ -300,6 +300,10 @@ def _validate(config: dict) -> None:
     storage = config["storage"]
     if storage["data_dir"]:
         checked_folder(storage["data_dir"], "storage.data_dir")
+    suggestion = config["suggestion"]
+    for key in ("timeout_seconds", "max_input_bytes", "max_output_bytes"):
+        if suggestion[key] <= 0:
+            raise SettingsError(f"settings_error: suggestion.{key} must be positive")
     usage = config["usage"]
     if usage["dir"]:
         checked_folder(usage["dir"], "usage.dir")

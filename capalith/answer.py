@@ -231,7 +231,10 @@ def _render(status: str, message: str, signal: str, entries: list[dict[str, Any]
     return "\n".join(lines)
 
 
-def shape(store: Any, result: dict[str, Any], detail: str | None, source_ids: Any = None) -> dict[str, Any]:
+def shape(
+    store: Any, result: dict[str, Any], detail: str | None, source_ids: Any = None,
+    *, include_redirects: bool = True,
+) -> dict[str, Any]:
     """Return the full record for detail "full", else the short answer with `_text` for the host."""
     config = load_settings()["answer"]
     if (detail or config["detail"]) == "full":
@@ -252,7 +255,7 @@ def shape(store: Any, result: dict[str, Any], detail: str | None, source_ids: An
     tokens = set(_words(" ".join(result["query_terms"])))
     extras: list[dict[str, Any]] = []
     found_extras: list[dict[str, Any]] = []
-    if config["redirects"] and status != "no_match":
+    if include_redirects and config["redirects"] and status != "no_match":
         looked: dict[str, Any] = {}
         for candidate, entry in zip(candidates, entries):
             for clause, target in _redirects(candidate, tokens, config):

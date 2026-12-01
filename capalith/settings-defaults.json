@@ -209,6 +209,12 @@
     "refuse_below": 0.0,
     "good_from": 0.0
   },
+  "suggestion": {
+    "allow_paid": false,
+    "timeout_seconds": 2.0,
+    "max_input_bytes": 65536,
+    "max_output_bytes": 8192
+  },
   "usage": {
     "enabled": false,
     "dir": "",

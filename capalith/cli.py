@@ -186,6 +186,9 @@ def main(
         argv = sys.argv[1:]
     if list(argv)[:1] == ["usage"]:
         return _usage_command(list(argv)[1:], stdout, stderr)
+    if list(argv)[:1] == ["suggest"]:
+        from capalith.suggest import command
+        return command(list(argv)[1:], sys.stdin, stdout, stderr)
     parser = argparse.ArgumentParser(
         prog="capalith",
         description="Catalog and search portable Agent Skills.",
@@ -204,6 +207,7 @@ def main(
   traverse ARTIFACT_ID CONTENT_DIGEST
   config show
   usage [--json]          (no --db: the daily counts from the local usage log)
+  suggest --db PATH [--hook]  (task on stdin; confident matches only, no indexing)
 
 REF must be refs/heads/NAME or refs/tags/NAME.""",
     )

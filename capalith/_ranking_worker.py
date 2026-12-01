@@ -17,4 +17,5 @@ if __name__ == "__main__":
     module = importlib.util.module_from_spec(spec)
     sys.modules["capalith"] = module
     spec.loader.exec_module(module)
-    runpy.run_module("capalith.ranking", run_name="__main__")
+    target = "capalith.suggest" if sys.argv[1:] == ["suggest"] else "capalith.ranking"
+    runpy.run_module(target, run_name="__main__")
