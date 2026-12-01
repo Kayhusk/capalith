@@ -27,12 +27,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ADVICE = "Capalith does not follow links there. Point XDG_DATA_HOME or storage.data_dir at the real folder."
 
 
-def start(skills: Path, data_home: Path | str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, "-m", "capalith.mcp_server", "--source", str(skills)],
-        input=b"", capture_output=True, cwd=PROJECT_ROOT, timeout=60,
-        env={**os.environ, "XDG_DATA_HOME": str(data_home)},
+def start(skills: Path, data_home: Path | str) -> tuple[bool, str]:
+    parameters = StdioServerParameters(
+        command=sys.executable, args=["-m", "capalith.mcp_server", "--source", str(skills)],
+        cwd=PROJECT_ROOT, env={**os.environ, "XDG_DATA_HOME": str(data_home)},
     )
+    return anyio.run(call, parameters, "discover", {"query": "demo"})
 
 
 class LinkErrorTests(unittest.TestCase):
@@ -48,11 +48,11 @@ class LinkErrorTests(unittest.TestCase):
             temp = Path(directory).resolve()
             skills, real = self.make(temp)
             (temp / "linked-data").symlink_to(real)
-            result = start(skills, temp / "linked-data")
-            self.assertEqual(1, result.returncode)
+            is_error, text = start(skills, temp / "linked-data")
+            self.assertTrue(is_error)
             self.assertEqual(
-                f"catalog_link_refused: a link in the path of the catalog folder is refused: {temp / 'linked-data'}. {ADVICE}\n".encode(),
-                result.stderr)
+                f"catalog_link_refused: a link in the path of the catalog folder is refused: {temp / 'linked-data'}. {ADVICE}",
+                text)
             self.assertEqual([], list(real.iterdir()), "the refusal stands: nothing is written behind the link")
 
     def test_a_link_above_the_data_folder_says_which_part_is_the_link(self):
@@ -60,11 +60,11 @@ class LinkErrorTests(unittest.TestCase):
             temp = Path(directory).resolve()
             skills, real = self.make(temp)
             (temp / "home-link").symlink_to(real)
-            result = start(skills, temp / "home-link/nested/data")
-            self.assertEqual(1, result.returncode)
+            is_error, text = start(skills, temp / "home-link/nested/data")
+            self.assertTrue(is_error)
             self.assertEqual(
-                f"catalog_link_refused: a link in the path of the catalog folder is refused: {temp / 'home-link'}. {ADVICE}\n".encode(),
-                result.stderr)
+                f"catalog_link_refused: a link in the path of the catalog folder is refused: {temp / 'home-link'}. {ADVICE}",
+                text)
             self.assertEqual([], list(real.iterdir()))
 
     def test_a_setup_failure_that_is_not_a_link_keeps_its_old_text(self):
@@ -72,20 +72,19 @@ class LinkErrorTests(unittest.TestCase):
             temp = Path(directory).resolve()
             skills, _ = self.make(temp)
             (temp / "a-file").write_text("not a folder")
-            result = start(skills, temp / "a-file")
-            self.assertEqual(1, result.returncode)
-            self.assertTrue(result.stderr.startswith(b"catalog_setup_failed:"), result.stderr)
-            self.assertNotIn(b"catalog_link_refused", result.stderr)
+            is_error, text = start(skills, temp / "a-file")
+            self.assertTrue(is_error)
+            self.assertEqual("catalog_setup_failed", text)
 
     def test_the_link_is_shown_escaped_on_one_line(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()
             skills, real = self.make(temp)
             (temp / "bad\nFORGED‮").symlink_to(real)
-            result = start(skills, temp / "bad\nFORGED‮/data")
-            self.assertEqual(1, result.returncode)
-            self.assertEqual(1, len(result.stderr.splitlines()), result.stderr)
-            self.assertIn(b"bad\\x0aFORGED\\u202e", result.stderr)
+            is_error, text = start(skills, temp / "bad\nFORGED‮/data")
+            self.assertTrue(is_error)
+            self.assertEqual(1, len(text.splitlines()), text)
+            self.assertIn("bad\\x0aFORGED\\u202e", text)
 
     def test_an_agent_managed_server_answers_with_the_same_sentence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -110,19 +109,30 @@ EXHAUSTED = textwrap.dedent("""
     from capalith.onboarding import prepare_catalog
     from pathlib import Path
     load_settings()
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
-    held = []
-    while True:
-        try:
-            held.append(os.open("/dev/null", os.O_RDONLY))
-        except OSError as error:
-            assert error.errno == 24, error
-            break
-    # one descriptor back, so the failing open is the walk's own
-    os.close(held.pop())
+    def exhaust():
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+        held = []
+        while True:
+            try:
+                held.append(os.open("/dev/null", os.O_RDONLY))
+            except OSError as error:
+                assert error.errno == 24, error
+                break
+        # one descriptor back, so the failing open is the walk's own
+        os.close(held.pop())
+        return held
     if {mode!r} == "main":
+        def prepare_at_call(*args, **kwargs):
+            held = exhaust()
+            try:
+                return prepare_catalog(*args, **kwargs)
+            finally:
+                for descriptor in held:
+                    os.close(descriptor)
+        mcp_server.prepare_catalog = prepare_at_call
         raise SystemExit(mcp_server.main(["--source", {skills!r}]))
+    held = exhaust()
     try:
         prepare_catalog([Path({skills!r})])
     except BaseException as error:
@@ -135,11 +145,17 @@ EXHAUSTED = textwrap.dedent("""
 class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
     """The link error is shown only when the no-follow open of a path part failed because that part is a link."""
 
-    def child(self, temp: Path, mode: str, data_home: Path) -> subprocess.CompletedProcess:
+    def child(self, temp: Path, mode: str, data_home: Path):
         skills = temp / "skills"
         make_skill(skills, "demo-skill", b"demo")
+        script = EXHAUSTED.format(root=str(PROJECT_ROOT), mode=mode, skills=str(skills))
+        if mode == "main":
+            parameters = StdioServerParameters(
+                command=sys.executable, args=["-c", script], cwd=PROJECT_ROOT,
+                env={**os.environ, "XDG_DATA_HOME": str(data_home)})
+            return anyio.run(call, parameters, "discover", {"query": "demo"})
         return subprocess.run(
-            [sys.executable, "-c", EXHAUSTED.format(root=str(PROJECT_ROOT), mode=mode, skills=str(skills))],
+            [sys.executable, "-c", script],
             input=b"", capture_output=True, cwd=PROJECT_ROOT, timeout=120,
             env={**os.environ, "XDG_DATA_HOME": str(data_home)})
 
@@ -152,16 +168,15 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             result = self.child(temp, "prepare", temp / "linked-data")
             self.assertEqual(b"OSError 24\n", result.stdout, result.stderr)   # the original error, not StoreLinkRefused
 
-    def test_the_server_start_keeps_its_old_text_when_descriptors_run_out(self):
+    def test_catalog_call_failure_is_not_called_a_link_when_descriptors_run_out(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()
             real = temp / "real"
             real.mkdir()
             (temp / "linked-data").symlink_to(real)
-            result = self.child(temp, "main", temp / "linked-data")
-            self.assertEqual(1, result.returncode, result.stderr)
-            self.assertTrue(result.stderr.startswith(b"catalog_setup_failed:"), result.stderr)
-            self.assertNotIn(b"catalog_link_refused", result.stderr)
+            is_error, text = self.child(temp, "main", temp / "linked-data")
+            self.assertTrue(is_error)
+            self.assertEqual("catalog_setup_failed", text)
 
     @unittest.skipIf(os.geteuid() == 0, "root is not refused by folder permissions")
     def test_permission_denied_before_a_link_is_not_called_a_link(self):
@@ -175,11 +190,11 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             (locked / "linked").symlink_to(real)
             locked.chmod(0)
             try:
-                result = start(skills, locked / "linked/data")
+                is_error, text = start(skills, locked / "linked/data")
             finally:
                 locked.chmod(stat.S_IRWXU)
-            self.assertEqual(1, result.returncode)
-            self.assertTrue(result.stderr.startswith(b"catalog_setup_failed:"), result.stderr)
+            self.assertTrue(is_error)
+            self.assertEqual("catalog_setup_failed", text)
 
     def test_a_missing_parent_is_still_a_plain_missing_folder_next_to_a_link(self):
         from capalith.store import LinkInPath, Store

@@ -99,7 +99,7 @@ Keep any missing or ambiguous relationship information. Do not infer an artifact
 
 ## `config_show`
 
-`config_show` takes no input and never initializes or refreshes a catalog. In agent-managed mode it reports readiness and probes supported source locations and additions. It is an optional preview or diagnostic, not a required first call. It reports available files, not host activation, usage, or permission to change a source.
+`config_show` takes no input and never initializes or refreshes a catalog. In agent-managed mode it reports readiness and probes supported source locations and additions. With `--source` or `--git`, `catalog.state` is `not_indexed` until the first `discover`, `inspect`, or `traverse` prepares the selection, then `ready`, or `setup_failed` if preparation failed. `catalog.database_path` is null until preparation succeeds. These explicit-source connections report `first_catalog_call_per_connection` for `automatic_refresh` and `source_scan`; reconnect to refresh or retry. A failed refresh never exposes an old catalog. It is an optional preview or diagnostic, not a required first call. It reports available files, not host activation, usage, or permission to change a source.
 
 ## Pass a result to the host
 

@@ -42,8 +42,9 @@ _READ_ONLY = types.ToolAnnotations(read_only_hint=True, open_world_hint=False)
 _DISCOVER_ANNOTATIONS = types.ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
 _OUTPUT_SCHEMA = {"type": "object"}
 _WHEN_TO_CALL = (
-    "Find the skill for the task you are about to start. Call it once, before you begin any task that is "
-    "more than a single command, with the task in your own words. It returns up to 3 skills by default, each "
+    "Find skills for a task in your own words. Search when the kind of task is new to you, before building "
+    "something new, when stuck, or after a second failed fix. Your loadout is only part of the library. "
+    "It returns up to 3 skills by default, each "
     "with a one-line reason and the file to read; a result marked possible or weak is a candidate to check, "
     "not a promise. It costs one call and a short answer. Don't call it to install a skill, or when your instructions already name the skill."
 )
@@ -312,12 +313,16 @@ def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[st
 
 def create_server(
     database: Path | None = None, *, managed: bool = False, extra_paths: Sequence[Path] = (),
+    prepare: Callable[[], Path] | None = None,
 ) -> Server[Any]:
     if extra_paths and (database is not None or managed):
         raise ValueError("extra sources require automatic source discovery")
     if any(not path.is_absolute() for path in extra_paths):
         raise ValueError("extra sources must be absolute")
-    agent_managed = database is None
+    if prepare is not None and (not managed or database is not None):
+        raise ValueError("deferred preparation requires an unprepared managed catalog")
+    agent_managed = database is None and not managed
+    setup_error: str | None = None
     catalog_lock = anyio.Lock()
     selected_paths: list[Path] | None = None
     selected_workspace: Path | None = None
@@ -370,7 +375,7 @@ def create_server(
     async def perform_call(
         _context: object, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        nonlocal database, selected_paths, selected_workspace, selected_homes, selected_extras, selected_source_config, setup_attempted
+        nonlocal database, selected_paths, selected_workspace, selected_homes, selected_extras, selected_source_config, setup_attempted, setup_error
         name = params.name
         if name not in validators:
             raise MCPError(types.METHOD_NOT_FOUND, "Unknown tool")
@@ -381,6 +386,20 @@ def create_server(
             if errors:
                 return _failure("invalid_request")
             async with catalog_lock:
+                if managed and database is None and name != "config_show":
+                    # The MCP handshake and tool discovery never wait for a scan or its cross-process lock.
+                    # A failed refresh must not expose a previous catalog or silently retry the work.
+                    if setup_error is None:
+                        try:
+                            if prepare is None:
+                                raise ValueError("missing catalog preparation")
+                            database = await run_sync(prepare)
+                        except (StoreSchemaNewer, StoreLinkRefused, SettingsError) as error:
+                            setup_error = str(error)
+                        except Exception:
+                            setup_error = "catalog_setup_failed"
+                    if setup_error is not None:
+                        return _failure(setup_error)
                 if agent_managed:
                     source_config = json.dumps({
                         "sources": config["sources"], "data_dir": config["storage"]["data_dir"],
@@ -464,19 +483,23 @@ def create_server(
                     capabilities["automatic_refresh"] = "context_change_only"
                     return _success(value)
                 active_database = database
-                if active_database is None:
+                if active_database is None and not (managed and name == "config_show"):
                     return _failure("index_required")
-                value = await run_sync(lambda: _store_call(active_database, name, arguments))
+                value = await run_sync(lambda: _configuration_report(None) if active_database is None
+                                       else _store_call(active_database, name, arguments))
             if name == "config_show" and managed:
-                value["catalog"] = {"database_path": str(database), "mode": "managed"}
+                value["catalog"] = {
+                    "database_path": str(database) if database else None, "mode": "managed",
+                    "state": "ready" if database else "setup_failed" if setup_error else "not_indexed",
+                }
                 value["automatic_behavior"] = {
-                    "automatic_refresh": "server_startup",
+                    "automatic_refresh": "first_catalog_call_per_connection",
                     "discovery": "operator_invoked",
-                    "source_scan": "server_startup",
+                    "source_scan": "first_catalog_call_per_connection",
                 }
                 capabilities = value["capabilities"]
                 assert isinstance(capabilities, dict)
-                capabilities["automatic_refresh"] = "server_startup"
+                capabilities["automatic_refresh"] = "first_catalog_call_per_connection"
             return _success(value)
         except SettingsError as error:
             return _failure(str(error))
@@ -525,8 +548,11 @@ def create_server(
     return server
 
 
-async def _serve(database: Path | None, managed: bool = False, extra_paths: Sequence[Path] = ()) -> None:
-    server = create_server(database, managed=managed, extra_paths=extra_paths)
+async def _serve(
+    database: Path | None, managed: bool = False, extra_paths: Sequence[Path] = (),
+    prepare: Callable[[], Path] | None = None,
+) -> None:
+    server = create_server(database, managed=managed, extra_paths=extra_paths, prepare=prepare)
     async with stdio_server() as (read_stream, write_stream):
         incoming_send, incoming_receive = anyio.create_memory_object_stream[Any](0)
 
@@ -574,11 +600,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--config", metavar="PATH", help="absolute user settings file")
     parser.add_argument(
         "--source", type=Path, action="append", metavar="ROOT",
-        help="skill directory to index at startup; repeat in priority order",
+        help="skill directory to index on first catalog call; repeat in priority order",
     )
     parser.add_argument(
         "--git", nargs=2, action="append", metavar=("URL", "REF"),
-        help="Git branch or tag to index at startup; repeat in priority order after local sources",
+        help="Git branch or tag to index on first catalog call; repeat in priority order after local sources",
     )
     parser.add_argument(
         "--extra-source", type=Path, action="append", default=[], metavar="ROOT",
@@ -595,25 +621,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if any(not path.is_absolute() for path in arguments.extra_source):
         parser.error("--extra-source requires an absolute path")
     try:
-        if managed:
-            try:
-                database = prepare_catalog(arguments.source or (), arguments.git or ())
-            except (StoreSchemaNewer, StoreLinkRefused, SettingsError) as error:
-                # Fixed texts that name no value: a newer catalog, or the rejected settings key (`settings_error: unknown key X`).
-                print(str(error), file=sys.stderr)
-                return 1
-            except Exception:
-                print(
-                    "catalog_setup_failed: check selected source paths, Git URL/ref, "
-                    "and writable XDG_DATA_HOME outside the sources",
-                    file=sys.stderr,
-                )
-                return 1
-        elif arguments.db:
-            database = Path(os.path.abspath(arguments.db))
-        else:
-            database = None
-        anyio.run(_serve, database, managed, arguments.extra_source)
+        database = Path(os.path.abspath(arguments.db)) if arguments.db else None
+        prepare = (lambda: prepare_catalog(arguments.source or (), arguments.git or ())) if managed else None
+        anyio.run(_serve, database, managed, arguments.extra_source, prepare)
     except Exception:
         print("internal_error", file=sys.stderr)
         return 1
