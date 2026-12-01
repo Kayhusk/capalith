@@ -91,6 +91,8 @@ This installs the CLI, MCP server, bundled guidance, and semantic-search depende
 
 In an existing Python environment, `python3 -m pip install .` installs the same package. Do not install Capalith's dependencies into an agent host's own environment.
 
+To rebuild a reviewed development wheel with matching bytes, use the [declared backend and fixed-timestamp recipe](docs/building.md). Its scoped check distinguishes archive timestamps from changed product files; no shared installation or release is performed by that recipe.
+
 ### Connect your agent
 
 One command connects the two most common clients (each from its own documentation: [Claude Code, "Add a local stdio server"](https://code.claude.com/docs/en/mcp); [Codex, "MCP"](https://developers.openai.com/codex/mcp)). The `--` separates the client's own options from Capalith's command:
