@@ -354,7 +354,7 @@ def _validate_answer(answer: dict) -> None:
             raise SettingsError(f"settings_error: answer.{key} must be at least {minimum}")
     if not 0 <= answer["close_margin"] <= 1:
         raise SettingsError("settings_error: answer.close_margin outside range")
-    for key in ("refuse_below", "good_from"):
+    for key in ("refuse_below", "good_from", "ai_good_from", "ai_close_margin"):
         if type(answer[key]) is not float or not 0 <= answer[key] <= 1:
             raise SettingsError(f"settings_error: answer.{key} outside range")
     if any(type(word) is not str or not re.fullmatch(r"\w+", word) for word in answer["hide_words"]):

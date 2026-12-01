@@ -102,6 +102,8 @@ class NoSkillSourcesTextTests(unittest.TestCase):
                 root = Path(directory).resolve()
                 for sub in ("home", "config/capalith", "data", "cache", "work"):
                     (root / sub).mkdir(parents=True)
+                # Ancestor repositories must not add paths to this fixture.
+                (root / "work/.git").mkdir()
                 os.chmod(root / "config", 0o700)
                 os.chmod(root / "config/capalith", 0o700)
                 odd = root / name
@@ -131,7 +133,8 @@ class JudgeOrderTests(unittest.TestCase):
         from tests.test_answer import CONFIG, candidate, result
         refusing = {**CONFIG, "refuse_below": 0.7}
         ranked = result([candidate("pdf-filler", similarity=None)])
-        ranked["ranking"] = {"path": "ai"}
+        ranked["ranking"] = {"path": "ai", "none_probability": 0.02}
+        ranked["candidates"][0]["score"]["ai_relevance"] = 0.95
         ranked["semantic"]["best_similarity"] = 0.2            # the combined signal: the AI chose it, the local score is low
         self.assertEqual("good", answer.judge(ranked, refusing)[0])
         self.assertEqual("good", answer.judge(ranked, CONFIG)[0])        # gate off: the same
