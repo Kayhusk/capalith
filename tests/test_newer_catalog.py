@@ -24,7 +24,7 @@ from capalith import store as store_module
 from capalith.cli import main as cli_main
 from capalith.onboarding import prepare_catalog
 from capalith.store import Store, StoreError
-from tests.helpers import make_skill
+from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 NEWER = store_module.SCHEMA_VERSION + 1
@@ -144,7 +144,7 @@ class NewerCatalogTests(unittest.TestCase):
             self.assertEqual(MESSAGE, text)
             is_error, text = anyio.run(call, parameters, "discover", {"query": "demo", "source_paths": [str(temp / "missing")]})
             self.assertTrue(is_error)
-            self.assertEqual("catalog_setup_failed", text, "an unrelated setup failure says what it said before")
+            self.assertEqual(CATALOG_SETUP_MESSAGE, text, "an unrelated setup failure gets fixed safe advice")
 
 
 if __name__ == "__main__":

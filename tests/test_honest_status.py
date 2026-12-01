@@ -6,6 +6,8 @@ in 10, so "good" is shown only where something judged it.
 """
 from __future__ import annotations
 
+from tests.helpers import CATALOG_SETUP_MESSAGE
+
 import copy
 import io
 import os
@@ -255,7 +257,7 @@ class ErrorTests(unittest.TestCase):
             _merge({"known": 1}, {"bad\u202ekey\n": 1})
         self.assertEqual("settings_error: unknown key bad\\u202ekey\\x0a", str(raised.exception))
 
-    def test_a_setup_failure_that_is_not_the_settings_still_says_what_it_said_before(self):
+    def test_a_setup_failure_that_is_not_the_settings_gets_safe_setup_advice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             parameters = StdioServerParameters(
@@ -263,7 +265,7 @@ class ErrorTests(unittest.TestCase):
                 cwd=PROJECT_ROOT, env={**os.environ, "XDG_DATA_HOME": str(root / "data")})
             is_error, message = anyio.run(call, parameters, "discover", {"query": "demo"})
             self.assertTrue(is_error)
-            self.assertEqual("catalog_setup_failed", message)
+            self.assertEqual(CATALOG_SETUP_MESSAGE, message)
 
     def test_a_writable_folder_or_file_is_refused_and_the_error_says_which_path_and_the_one_chmod(self):
         with tempfile.TemporaryDirectory() as directory:

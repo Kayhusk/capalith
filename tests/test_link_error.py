@@ -20,7 +20,7 @@ from unittest.mock import patch
 import anyio
 from mcp import StdioServerParameters
 
-from tests.helpers import make_skill
+from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill
 from tests.test_newer_catalog import call
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -67,14 +67,14 @@ class LinkErrorTests(unittest.TestCase):
                 text)
             self.assertEqual([], list(real.iterdir()))
 
-    def test_a_setup_failure_that_is_not_a_link_keeps_its_old_text(self):
+    def test_a_setup_failure_that_is_not_a_link_gets_safe_setup_advice(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()
             skills, _ = self.make(temp)
             (temp / "a-file").write_text("not a folder")
             is_error, text = start(skills, temp / "a-file")
             self.assertTrue(is_error)
-            self.assertEqual("catalog_setup_failed", text)
+            self.assertEqual(CATALOG_SETUP_MESSAGE, text)
 
     def test_the_link_is_shown_escaped_on_one_line(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,7 +176,7 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             (temp / "linked-data").symlink_to(real)
             is_error, text = self.child(temp, "main", temp / "linked-data")
             self.assertTrue(is_error)
-            self.assertEqual("catalog_setup_failed", text)
+            self.assertEqual(CATALOG_SETUP_MESSAGE, text)
 
     @unittest.skipIf(os.geteuid() == 0, "root is not refused by folder permissions")
     def test_permission_denied_before_a_link_is_not_called_a_link(self):
@@ -194,7 +194,7 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             finally:
                 locked.chmod(stat.S_IRWXU)
             self.assertTrue(is_error)
-            self.assertEqual("catalog_setup_failed", text)
+            self.assertEqual(CATALOG_SETUP_MESSAGE, text)
 
     def test_a_missing_parent_is_still_a_plain_missing_folder_next_to_a_link(self):
         from capalith.store import LinkInPath, Store

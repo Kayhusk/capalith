@@ -18,7 +18,7 @@ from mcp_types import TextResourceContents
 from capalith.identity import BundleEntryError, hash_bundle
 from capalith.onboarding import prepare_catalog
 from capalith.store import Store, StoreError
-from tests.helpers import make_skill, open_descriptors
+from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill, open_descriptors
 from tests.test_intake import git, make_git_remote
 
 
@@ -49,7 +49,7 @@ class OnboardingTests(unittest.TestCase):
                         await session.initialize()
                         failed = await session.call_tool("discover", {"query": "new-marker"})
                         self.assertTrue(failed.is_error)
-                        self.assertEqual("catalog_setup_failed", failed.content[0].text)
+                        self.assertEqual(CATALOG_SETUP_MESSAGE, failed.content[0].text)
                         self.assertFalse((root / "data").exists())
                         make_skill(source, "new-marker")
                         repeated = await session.call_tool("discover", {"query": "new-marker"})
@@ -579,7 +579,7 @@ class OnboardingTests(unittest.TestCase):
                 with self.subTest(args=args):
                     result = anyio.run(managed_call, args, {**os.environ, "XDG_DATA_HOME": str(data)})
                     self.assertTrue(result.is_error)
-                    self.assertEqual("catalog_setup_failed", result.content[0].text)
+                    self.assertEqual(CATALOG_SETUP_MESSAGE, result.content[0].text)
                     self.assertFalse(data.exists())
             cases = [
                 (["--db", str(existing), "--source", str(skill)], 2),
