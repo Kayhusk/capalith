@@ -50,6 +50,16 @@ The configurable operation budget covers the child search, including ranking, an
 
 Capalith installs no hook. The host operator owns wiring, timeout, catalog selection and whether to enable this feature. Its `UserPromptSubmit` payload follows the [Claude Code](https://code.claude.com/docs/en/hooks) and [Codex](https://developers.openai.com/codex/hooks/) contracts; subprocess tests cover those payload shapes, not a live host installation. Upgrade every reader of a shared settings file before adding the new `[suggestion]` table; released versions reject it.
 
+### Optional suggestion outcomes (unreleased)
+
+With local usage logging enabled, a host can pass an opaque `--task-id TOKEN` to `capalith suggest` and correlate the generated hint through `capalith usage task TOKEN`. The normal hint stays plain text. The host separately records task starts, hints shown and skills opened; the review owner records its existing proof's verdict and an explicit assessment of skill fit. Capalith observes none of those external actions itself.
+
+`capalith usage record` accepts one strict, versioned JSON observation on stdin. The existing private usage log stores opaque task/bundle references, status and numeric confidence, never task text or paths. Logging remains off by default, best effort and subject to its existing retention. Concurrent retries may append duplicate rows; reports count an identical event once. A failed write returns an explicit unconfirmed receipt, not a claim of delivery.
+
+`capalith usage weekly --week YYYY-MM-DD` reports confirmed fitting-skill tasks divided by observed task starts for that Monday's UTC week. Confirmation needs the matching generated, shown, opened and latest review evidence, with both a pass and an explicit fit. A pass alone does not prove fit. Missing or contradictory evidence stays unknown; no observed tasks means no rate, and the report makes no claim about uninstrumented tasks. `--json` includes stage and evidence-quality counts. Daily search counts keep their existing meaning.
+
+See the [event and correlation contract](docs/outcomes.md) for exact fields, review revisions, replay, privacy and retention. Host/reviewer wiring is owner work; no hook, collector, automatic training or real weekly coverage is installed or claimed. Upgrade shared settings readers before adding the new `usage.max_event_bytes` override; old readers reject it.
+
 ### Full installation
 
 Linux on x86_64 with Python 3.11 (uv fetches it for you). The test suite passes in CI on WSL2; a real Windows host is untested and unsupported. If you use WSL2, keep your skill folders and Capalith's files on the Linux side of WSL2. Plan for about 300 MB of disk, plus about 100 MB if uv also installs Python for you: on a test machine the program and its libraries took 236 MB, the default search model about 67 MB, and uv's Python 3.11 about 96 MB (`du` of its folder on a clean home).

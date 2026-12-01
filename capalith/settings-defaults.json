@@ -217,6 +217,7 @@
   },
   "usage": {
     "enabled": false,
+    "max_event_bytes": 8192,
     "dir": "",
     "retention_days": 30,
     "skill_names": false
