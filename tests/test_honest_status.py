@@ -11,7 +11,6 @@ import io
 import os
 from pathlib import Path
 import stat
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -26,6 +25,7 @@ from capalith.onboarding import prepare_catalog
 from capalith.settings import SettingsError, _merge, _validate_answer, defaults, load_settings
 from capalith.store import Store
 from tests.test_answer import CONFIG, FakeStore, candidate, result, skill
+from tests.test_newer_catalog import call
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -194,7 +194,9 @@ class WordsTests(unittest.TestCase):
 
     def test_discover_says_when_to_call_and_keeps_the_maintainers_text_with_the_arguments(self):
         for text in (mcp_server._AUTO_DISCOVER_TOOL.description, mcp_server._WHEN_TO_CALL):
-            self.assertTrue(text.startswith("Find the skill for the task you are about to start."), text)
+            for trigger in ("new to you", "before building", "when stuck", "second failed fix"):
+                self.assertIn(trigger, text)
+            self.assertIn("loadout is only part of the library", text)
             self.assertIn("a short answer", text)
             for jargon in ("host_homes", "ranking transport", "snapshot", "TypeSafe"):
                 self.assertNotIn(jargon, text)
@@ -228,27 +230,27 @@ class ErrorTests(unittest.TestCase):
         config.write_text(settings_text)
         config.chmod(0o600)
         root.chmod(0o700)
-        return subprocess.run(
-            [sys.executable, "-m", "capalith.mcp_server", "--source", str(skills), "--config", str(config)],
-            input=b"", capture_output=True, cwd=PROJECT_ROOT, timeout=60,
+        parameters = StdioServerParameters(
+            command=sys.executable, args=["-m", "capalith.mcp_server", "--source", str(skills), "--config", str(config)],
+            cwd=PROJECT_ROOT,
             env={**os.environ, "XDG_DATA_HOME": str(root / "data")},
         )
+        return anyio.run(call, parameters, "discover", {"query": "demo"})
 
-    def test_a_rejected_settings_key_stops_the_server_start_and_names_the_key(self):
-        for text, line in (("[nonsense]\nx = 1\n", b"settings_error: unknown key nonsense\n"),
-                           ("[search]\nbogus = 1\n", b"settings_error: unknown key search.bogus\n")):
+    def test_a_rejected_settings_key_is_named_by_the_running_server(self):
+        for text, line in (("[nonsense]\nx = 1\n", "settings_error: unknown key nonsense"),
+                           ("[search]\nbogus = 1\n", "settings_error: unknown key search.bogus")):
             with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
-                result = self.start(Path(directory).resolve(), text)
-                self.assertEqual(1, result.returncode)
-                self.assertEqual(line, result.stderr)
-                self.assertEqual(b"", result.stdout)
+                is_error, message = self.start(Path(directory).resolve(), text)
+                self.assertTrue(is_error)
+                self.assertEqual(line, message)
 
     def test_a_rejected_key_with_a_control_character_is_shown_escaped_on_one_line(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = self.start(Path(directory).resolve(), '"bogus\\nFORGED" = "SYNTHETIC_VALUE"\n')
-            self.assertEqual(1, result.returncode)
-            self.assertEqual(b"settings_error: unknown key bogus\\x0aFORGED\n", result.stderr)
-            self.assertNotIn(b"SYNTHETIC_VALUE", result.stderr)
+            is_error, message = self.start(Path(directory).resolve(), '"bogus\\nFORGED" = "SYNTHETIC_VALUE"\n')
+            self.assertTrue(is_error)
+            self.assertEqual("settings_error: unknown key bogus\\x0aFORGED", message)
+            self.assertNotIn("SYNTHETIC_VALUE", message)
         with self.assertRaises(SettingsError) as raised:   # the same text a running server's call gets
             _merge({"known": 1}, {"bad\u202ekey\n": 1})
         self.assertEqual("settings_error: unknown key bad\\u202ekey\\x0a", str(raised.exception))
@@ -256,11 +258,12 @@ class ErrorTests(unittest.TestCase):
     def test_a_setup_failure_that_is_not_the_settings_still_says_what_it_said_before(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            result = subprocess.run(
-                [sys.executable, "-m", "capalith.mcp_server", "--source", str(root / "missing")],
-                input=b"", capture_output=True, cwd=PROJECT_ROOT, timeout=60, env={**os.environ, "XDG_DATA_HOME": str(root / "data")})
-            self.assertEqual(1, result.returncode)
-            self.assertIn(b"catalog_setup_failed", result.stderr)
+            parameters = StdioServerParameters(
+                command=sys.executable, args=["-m", "capalith.mcp_server", "--source", str(root / "missing")],
+                cwd=PROJECT_ROOT, env={**os.environ, "XDG_DATA_HOME": str(root / "data")})
+            is_error, message = anyio.run(call, parameters, "discover", {"query": "demo"})
+            self.assertTrue(is_error)
+            self.assertEqual("catalog_setup_failed", message)
 
     def test_a_writable_folder_or_file_is_refused_and_the_error_says_which_path_and_the_one_chmod(self):
         with tempfile.TemporaryDirectory() as directory:

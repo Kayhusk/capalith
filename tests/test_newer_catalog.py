@@ -9,7 +9,6 @@ from __future__ import annotations
 import io
 import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,20 +114,20 @@ class NewerCatalogTests(unittest.TestCase):
             self.assertTrue(is_error)
             self.assertEqual(MESSAGE, text)
 
-    def test_a_managed_server_names_it_at_startup(self):
+    def test_a_managed_server_names_it_on_first_catalog_call(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
             root = temp / "skills"
             make_skill(root, "demo-skill", b"demo")
             managed_catalog(temp, root)
-            result = subprocess.run(
-                [sys.executable, "-m", "capalith.mcp_server", "--source", str(root)],
-                cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=60,
+            parameters = StdioServerParameters(
+                command=sys.executable, args=["-m", "capalith.mcp_server", "--source", str(root)], cwd=PROJECT_ROOT,
                 env={**os.environ, "XDG_DATA_HOME": str(temp / "data")},
             )
-            self.assertEqual(1, result.returncode)
-            self.assertEqual(MESSAGE + "\n", result.stderr)
-            self.assertNotIn(directory, result.stderr)
+            is_error, text = anyio.run(call, parameters, "discover", {"query": "demo"})
+            self.assertTrue(is_error)
+            self.assertEqual(MESSAGE, text)
+            self.assertNotIn(directory, text)
 
     def test_an_agent_managed_search_answers_with_the_sentence_and_an_unrelated_setup_failure_is_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import fcntl
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack
 from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
@@ -22,7 +22,86 @@ from tests.helpers import make_skill, open_descriptors
 from tests.test_intake import git, make_git_remote
 
 
+async def managed_call(args, environment, name="discover", arguments=None):
+    parameters = StdioServerParameters(
+        command=sys.executable, args=["-m", "capalith.mcp_server", *args], env=environment,
+    )
+    async with stdio_client(parameters) as streams:
+        async with ClientSession(*streams) as session:
+            await session.initialize()
+            return await session.call_tool(name, arguments or {"query": "onboarding"})
+
+
 class OnboardingTests(unittest.TestCase):
+    def test_failed_managed_setup_keeps_tools_available_and_requires_reconnect(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "skills"
+            environment = {**os.environ, "XDG_DATA_HOME": str(root / "data")}
+            args = ["--source", str(source)]
+
+            async def exercise() -> None:
+                parameters = StdioServerParameters(
+                    command=sys.executable, args=["-m", "capalith.mcp_server", *args], env=environment,
+                )
+                async with stdio_client(parameters) as streams:
+                    async with ClientSession(*streams) as session:
+                        await session.initialize()
+                        failed = await session.call_tool("discover", {"query": "new-marker"})
+                        self.assertTrue(failed.is_error)
+                        self.assertEqual("catalog_setup_failed", failed.content[0].text)
+                        self.assertFalse((root / "data").exists())
+                        make_skill(source, "new-marker")
+                        repeated = await session.call_tool("discover", {"query": "new-marker"})
+                        self.assertTrue(repeated.is_error)
+                        self.assertEqual(failed.content, repeated.content)
+                        self.assertFalse((root / "data").exists())
+                        self.assertEqual(4, len((await session.list_tools()).tools))
+                        report = await session.call_tool("config_show", {})
+                        self.assertFalse(report.is_error)
+                        self.assertEqual("setup_failed", report.structured_content["catalog"]["state"])
+                        self.assertIsNone(report.structured_content["catalog"]["database_path"])
+                result = await managed_call(args, environment, arguments={"query": "new-marker", "detail": "full"})
+                self.assertFalse(result.is_error)
+                self.assertEqual(["new-marker"], [c["name"] for c in result.structured_content["candidates"]])
+
+            anyio.run(exercise)
+
+    def test_source_connection_lists_tools_while_catalog_is_locked(self) -> None:
+        """Index contention must never keep a host from discovering the tools."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "skills"
+            make_skill(source, "startup-marker")
+            environment = {**os.environ, "XDG_DATA_HOME": str(root / "data")}
+            with patch.dict(os.environ, environment):
+                database = prepare_catalog([source])
+            before = database.read_bytes()
+
+            async def exercise() -> None:
+                with database.with_suffix(".lock").open("rb") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    try:
+                        parameters = StdioServerParameters(
+                            command=sys.executable,
+                            args=["-m", "capalith.mcp_server", "--source", str(source)],
+                            env=environment,
+                        )
+                        async with stdio_client(parameters) as streams:
+                            async with ClientSession(*streams) as session:
+                                with anyio.fail_after(3):
+                                    await session.initialize()
+                                    listed = await session.list_tools()
+                                self.assertEqual(
+                                    ["discover", "inspect", "traverse", "config_show"],
+                                    [tool.name for tool in listed.tools],
+                                )
+                                self.assertEqual(before, database.read_bytes())
+                    finally:
+                        fcntl.flock(lock, fcntl.LOCK_UN)
+
+            anyio.run(exercise)
+
     def test_discover_prepares_current_host_catalog_without_setup_calls(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -444,19 +523,18 @@ class OnboardingTests(unittest.TestCase):
             make_skill(second, "shared-name", b"second")
             data = root / "data"
             command = [
-                sys.executable, "-m", "capalith.mcp_server",
                 "--source", str(first), "--source", str(second), "--source", str(first),
             ]
-            with ExitStack() as stack:
-                processes = [stack.enter_context(subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    env={**os.environ, "XDG_DATA_HOME": str(data)},
-                )) for _ in range(2)]
-                for process in processes:
-                    stdout, stderr = process.communicate(timeout=20)
-                    self.assertEqual(0, process.returncode, stderr.decode())
-                    self.assertEqual(b"", stdout)
+            async def search() -> None:
+                result = await managed_call(command, {**os.environ, "XDG_DATA_HOME": str(data)})
+                self.assertFalse(result.is_error)
+
+            async def concurrent() -> None:
+                async with anyio.create_task_group() as group:
+                    group.start_soon(search)
+                    group.start_soon(search)
+
+            anyio.run(concurrent)
             databases = list(data.rglob("*.sqlite3"))
             self.assertEqual(1, len(databases))
             store = Store(databases[0], read_only=True)
@@ -491,11 +569,19 @@ class OnboardingTests(unittest.TestCase):
             before = hash_bundle(skill)
             existing = root / "existing.sqlite3"
             existing.write_bytes(b"operator owned")
+            setup_cases = [
+                ["--source", str(root / "missing")],
+                ["--source", str(root)],
+                ["--git", "https://user:secret@example.invalid/repo", "refs/heads/main"],
+                ["--git", "https://example.invalid/repo", "main"],
+            ]
+            for args in setup_cases:
+                with self.subTest(args=args):
+                    result = anyio.run(managed_call, args, {**os.environ, "XDG_DATA_HOME": str(data)})
+                    self.assertTrue(result.is_error)
+                    self.assertEqual("catalog_setup_failed", result.content[0].text)
+                    self.assertFalse(data.exists())
             cases = [
-                (["--source", str(root / "missing")], 1),
-                (["--source", str(root)], 1),
-                (["--git", "https://user:secret@example.invalid/repo", "refs/heads/main"], 1),
-                (["--git", "https://example.invalid/repo", "main"], 1),
                 (["--db", str(existing), "--source", str(skill)], 2),
                 (["--db", str(existing), "--extra-source", str(skill)], 2),
                 (["--source", str(skill), "--extra-source", str(skill)], 2),
@@ -510,8 +596,6 @@ class OnboardingTests(unittest.TestCase):
                         env={**os.environ, "XDG_DATA_HOME": str(data)}, timeout=10,
                     )
                     self.assertEqual(expected_code, result.returncode)
-                    if expected_code == 1:
-                        self.assertIn(b"catalog_setup_failed", result.stderr)
                     self.assertNotIn(b"secret", result.stderr)
                     self.assertEqual(b"", result.stdout)
                     self.assertFalse(data.exists())
@@ -527,12 +611,11 @@ class OnboardingTests(unittest.TestCase):
             git("-C", work, "commit", "-m", "add skill")
             git("-C", work, "push", "origin", "main")
             data = root / "data"
-            result = subprocess.run(
-                [sys.executable, "-m", "capalith.mcp_server", "--git", remote.as_uri(), "refs/heads/main"],
-                input=b"", capture_output=True,
-                env={**os.environ, "XDG_DATA_HOME": str(data)}, timeout=20,
+            result = anyio.run(managed_call,
+                ["--git", remote.as_uri(), "refs/heads/main"],
+                {**os.environ, "XDG_DATA_HOME": str(data)},
             )
-            self.assertEqual(0, result.returncode, result.stderr.decode())
+            self.assertFalse(result.is_error)
             databases = list(data.rglob("*.sqlite3"))
             self.assertEqual(1, len(databases))
             store = Store(databases[0], read_only=True)
@@ -593,8 +676,10 @@ class OnboardingTests(unittest.TestCase):
             )
             self.assertEqual(0, started.returncode, started.stderr.decode())
             self.assertEqual(b"", started.stdout)
+            self.assertFalse(data.exists())
 
             async def search() -> tuple[str, str, Path]:
+                catalogs_before = {p: p.read_bytes() for p in data.rglob("*.sqlite3")}
                 parameters = StdioServerParameters(
                     command=sys.executable, args=args, env=environment,
                 )
@@ -605,16 +690,26 @@ class OnboardingTests(unittest.TestCase):
                         self.assertFalse(report.is_error)
                         config = report.structured_content
                         assert config is not None
-                        self.assertEqual(1, len(config["sources"]))
-                        self.assertEqual("server_startup", config["automatic_behavior"]["source_scan"])
-                        database = Path(config["catalog"]["database_path"])
-                        self.assertTrue(database.is_relative_to(data))
-                        stored_before = database.read_bytes()
+                        self.assertEqual([], config["sources"])
+                        self.assertEqual("not_indexed", config["catalog"]["state"])
+                        self.assertIsNone(config["catalog"]["database_path"])
+                        self.assertEqual(catalogs_before, {p: p.read_bytes() for p in data.rglob("*.sqlite3")})
                         result = await session.call_tool("discover", {"query": "onboarding-demo", "detail": "full"})
                         self.assertFalse(result.is_error)
                         assert result.structured_content is not None
                         candidates = result.structured_content["candidates"]
                         self.assertEqual(["onboarding-demo"], [item["name"] for item in candidates])
+                        report = await session.call_tool("config_show", {})
+                        config = report.structured_content
+                        assert config is not None
+                        self.assertEqual(1, len(config["sources"]))
+                        self.assertEqual("first_catalog_call_per_connection", config["automatic_behavior"]["source_scan"])
+                        self.assertEqual("ready", config["catalog"]["state"])
+                        database = Path(config["catalog"]["database_path"])
+                        self.assertTrue(database.is_relative_to(data))
+                        stored_before = database.read_bytes()
+                        again = await session.call_tool("discover", {"query": "onboarding-demo", "detail": "full"})
+                        self.assertEqual(result.structured_content, again.structured_content)
                         self.assertEqual(stored_before, database.read_bytes())
                         match = candidates[0]
                         return match["artifact_id"], match["content_digest"], database

@@ -205,7 +205,7 @@ The catalog lives under `$XDG_DATA_HOME/capalith/catalogs`, or `~/.local/share/c
 
 After failed setup, correct the cause and use `index_skills`, or supply corrected context to `discover`. Unchanged searches do not retry setup or serve the prior catalog. Completed source scans remain stored; a failed source scan preserves that source's previous complete observation. Sources commit independently. Setup errors redact source and configuration details, with one exception: a catalog file written by a newer Capalith is refused with a fixed sentence that holds only two numbers and no path. Do not manually change registrations in an automatically managed catalog.
 
-If you see `catalog_newer: this catalog was written by a newer Capalith (catalog format N; this version reads up to M). Upgrade Capalith, or point at another catalog.`, a newer Capalith has written this catalog (for example, a client that shares it was upgraded first). Upgrade this one, or select another catalog (another `--db`, another `storage.data_dir`, or a different source list); do not delete or edit the file. The same sentence comes from the MCP call, the server's startup message and the command line. 0.1.3 cannot say it: its MCP server answers `catalog_setup_failed` (or `database_unavailable` on a `--db` server) with no cause, and its command line prints only `unsupported store schema version: N`.
+If you see `catalog_newer: this catalog was written by a newer Capalith (catalog format N; this version reads up to M). Upgrade Capalith, or point at another catalog.`, a newer Capalith has written this catalog (for example, a client that shares it was upgraded first). Upgrade this one, or select another catalog (another `--db`, another `storage.data_dir`, or a different source list); do not delete or edit the file. The same sentence comes from the first catalog call over MCP and the command line. 0.1.3 cannot say it: its MCP server answers `catalog_setup_failed` (or `database_unavailable` on a `--db` server) with no cause, and its command line prints only `unsupported store schema version: N`.
 
 ### Add your own folders
 
@@ -231,9 +231,9 @@ capalith-mcp --source /absolute/path/to/skills
 capalith-mcp --git https://example.com/skills.git refs/heads/main
 ```
 
-These optional modes index only the supplied sources at startup and then keep the catalog read-only. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
+These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `ready`, or `setup_failed`) without preparing a catalog. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
 
-Each server start refreshes this explicit selection. Git startup may fetch the configured ref; local startup needs no network. Restart these connections to pick up later source changes. If startup fails, the server exits rather than serving a stale catalog. Use `--db` below for manual source lifecycle control.
+Each connection refreshes this explicit selection at its first catalog call. Git preparation may fetch the configured ref; local preparation needs no network. Restart these connections to pick up later source changes. A failed refresh returns a tool error and leaves the connection available; it never serves the old catalog or automatically retries indexing. Correct the cause and reconnect to try again. `automatic_behavior.source_scan` and `automatic_refresh` report `first_catalog_call_per_connection`. Use `--db` below for manual source lifecycle control.
 
 ### Count your own usage (off by default)
 

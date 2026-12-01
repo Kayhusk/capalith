@@ -8,7 +8,7 @@ metadata:
   version: "0.2.2"
 ---
 
-Call `discover` at the start of a task when no skill you already have covers it.
+Search with `discover` when the kind of task is new to you, before building something new, when stuck, or after a second failed fix. Describe the work in your own words. Your current loadout is only part of the library; a familiar skill does not rule out useful guidance elsewhere. If your instructions name the skill to use, read it directly; do not search just to find it again.
 
 # Capalith
 
@@ -40,7 +40,7 @@ Searches with unchanged context read the existing snapshot, including pagination
 
 A directory match does not prove host activation, trust, or use. Discovery is bounded to supported host locations, the current Hermes profile, and user-added folders. It does not search other profiles or the whole disk. Use the default server workspace only when no task workspace is known, and report that limitation.
 
-Servers connected with `--db`, `--source`, or `--git` keep the selected catalog read-only and reject search context arguments. `discover` can maintain its separate ranking cache, so it is marked writing and non-destructive. The other query tools remain read-only. These modes cannot use `--extra-source`; follow their connection's refresh policy.
+Servers connected with `--source` or `--git` connect and list tools before indexing. The first `discover`, `inspect`, or `traverse` prepares their explicit selection; later calls use that snapshot. `config_show` previews readiness without indexing. Reconnect to refresh or retry failed setup. `--db` never prepares or refreshes a catalog. All three modes keep the selected catalog read-only after preparation and reject search context arguments. `discover` can maintain its separate ranking cache, so it is marked writing and non-destructive. The other query tools remain read-only. These modes cannot use `--extra-source`.
 
 ## Choose a tool
 
