@@ -302,6 +302,8 @@ class ErrorTests(unittest.TestCase):
             root = Path(directory).resolve()
             for name in ("home", "config/capalith", "data", "cache", "work"):
                 (root / name).mkdir(parents=True)
+            # Keep this workspace independent of a Git checkout above TMPDIR.
+            (root / "work/.git").mkdir()
             os.chmod(root / "config", 0o700)
             os.chmod(root / "config/capalith", 0o700)
             custom = root / "elsewhere"
