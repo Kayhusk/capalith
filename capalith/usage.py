@@ -30,7 +30,7 @@ from capalith.store import Store, open_or_create
 LOG_NAME = "usage.jsonl"
 ID_NAME = "install-id"
 LOCK_NAME = "usage.lock"
-TOOLS = frozenset({"discover", "cli"})
+TOOLS = frozenset({"discover", "cli", "suggest"})
 STATUSES = frozenset({"exact", "good", "possible", "weak", "close", "no_match"})
 # The setup and call errors the servers name; anything else is written as "other".
 ERROR_CODES = frozenset({
@@ -41,7 +41,7 @@ ERROR_CODES = frozenset({
 # Every reason the ranking can give for a free search (RankingUnavailable codes and the store's own); a drift test keeps
 # this in step with the source. Anything else is written as "other", never as free text.
 REASONS = frozenset({
-    "cache_unavailable", "configuration_error", "continued_free_view", "empty_roster", "invalid_response",
+    "cache_miss", "cache_unavailable", "configuration_error", "continued_free_view", "empty_roster", "invalid_response",
     "missing_key", "not_configured", "payload_limit", "provider_error", "provider_timeout", "reserved_name",
 })
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")

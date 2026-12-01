@@ -4,7 +4,7 @@ Capalith is a local-first catalog for portable Agent Skills. It locates supporte
 
 The full package installs three console commands and includes the semantic-search dependencies:
 
-- `capalith` runs the JSON command-line interface.
+- `capalith` runs the JSON command-line interface. Its unreleased `suggest --db PATH` subcommand reads a task on stdin and prints only confident short matches from a prepared catalog, with bounded search time and no new paid requests by default. `--hook` accepts a Claude Code or Codex `UserPromptSubmit` payload; the operator owns host wiring. See the [suggestion contract](https://github.com/Kayhusk/capalith/blob/main/README.md#optional-task-arrival-suggestions-unreleased).
 - `capalith-mcp` starts without source or database arguments. The first `discover` call prepares the catalog and returns matches. `config_show` is an optional preview; `index_skills` explicitly refreshes the stored snapshot.
 - `capalith-model provision` downloads and verifies the pinned local model. Run it once after package installation. `capalith-model verify` checks the installed model without network access.
 

@@ -20,7 +20,7 @@ body = 1.0
 body_chars = 128
 ```
 
-Only supplied keys replace defaults; lists replace the whole list. Unknown keys, wrong types and invalid core values produce `settings_error`; unsafe files produce `settings_untrusted`. Errors do not echo values. The CLI exits 2 for invalid core settings; MCP tools return an error rather than searching with a partial configuration. An explicitly selected missing file is an error; an absent default file uses packaged defaults.
+Only supplied keys replace defaults; lists replace the whole list. Unknown keys, wrong types and invalid core values produce `settings_error`; unsafe files produce `settings_untrusted`. Errors do not echo values. The CLI exits 2 for invalid core settings; the hook-oriented `suggest` command instead exits zero with a diagnostic and no suggestion. MCP tools return an error rather than searching with a partial configuration. An explicitly selected missing file is an error; an absent default file uses packaged defaults.
 
 Project files, skill contents and tool-call arguments cannot set configuration. Existing call arguments such as `limit` and source selection keep their documented meaning. A configuration snapshot lasts for one search, traversal or indexing operation, so an edit during indexing applies to the next operation.
 
@@ -96,11 +96,26 @@ The user file's `[ranking]` table can override `model`, `enable_env`, `key_env`,
 
 `ranking.endpoint` comes only from the trusted user file, never from project files, the ranking pointer, search input or environment proxy settings. It must be HTTPS, with a hostname and valid port, without user information, query parameters or fragments. There are no redirects or automatic retries. Configure an endpoint only when you trust it to receive the selected key, queries and skill excerpts. `ranking.key_env` names the secret environment variable; its value is never a file setting. Existing managed transports retain their own controls.
 
+## Task-arrival suggestions
+
+These settings apply only to `capalith suggest`, not ordinary CLI or MCP searches. Defaults live in the packaged [settings-defaults.json](../capalith/settings-defaults.json). Upgrade every process sharing a settings file before adding `[suggestion]`: released versions reject this new table. Remove it before downgrading.
+
+| Key | Meaning |
+| --- | --- |
+| `suggestion.allow_paid` | Off by default. Reuse a valid AI view or fall back to free search, without calling a provider. Turning this on permits the already configured ranking route to make new requests; it does not configure a transport, credential, spending cap or ledger. |
+| `suggestion.timeout_seconds` | Positive finite operation budget from worker startup through search and worker exit. The ranking deadline leaves its existing accounting grace inside this budget; local retrieval and cache access also consume it. Imports, settings parsing and reading standard input happen before the budget starts; set a whole-command timeout in the host. |
+| `suggestion.max_input_bytes` | Positive UTF-8 byte limit for task or hook input. The reader accepts at most this many plus one characters before measuring bytes, so reading itself is bounded; an oversized input is silent. |
+| `suggestion.max_output_bytes` | Positive byte cap on the worker's JSON response. Overflow discards the whole response. The final text adds a fixed untrusted-content label and a newline. |
+
+Only `exact` or `good` answers produce context. The existing answer limits and status thresholds apply; unranked redirect additions are omitted. The command opens an existing catalog read-only and never prepares one. On handled errors it emits a diagnostic to standard error, no context, and exits zero. Input schema, host responsibilities and paid-timeout limits are in the [README](../README.md#optional-task-arrival-suggestions-unreleased).
+
+The optional usage log records completed suggestion searches as tool `suggest`. That means a search completed; it does not attest that a host showed a suggestion, that an agent opened a skill or that a review found it useful. A killed worker can leave no search record.
+
 ## A local usage log (off by default)
 
 `usage.enabled = true` makes Capalith add one line per search to a file on your own machine, so you can see how it is used. Nothing is sent anywhere. It is off by default, and only your own settings file can turn it on (a project file or a tool call cannot).
 
-**Upgrading and going back.** Turn the log on only after every Capalith server that reads that settings file runs 0.2.2, and turn it off (remove the `[usage]` table) before you go back to 0.2.1. A 0.2.1 server rejects the table: every search it answers, a server already running included, fails with `settings_error: unknown key usage` from its next call on (it reads the file on every call), and a new 0.2.1 server on the file exits at start when it has `--source`, and otherwise starts but answers every call with that error. Removing the table fixes it with no restart. From 0.2.2 on, a server started with `--source` or `--git` that rejects a settings key says `settings_error: unknown key <name>` (control characters in the name are shown escaped) and exits, instead of `catalog_setup_failed`; a server with automatic source discovery still starts and reports the error on each call.
+**Upgrading and going back.** Turn the log on only after every Capalith server that reads that settings file runs 0.2.2, and turn it off (remove the `[usage]` table) before you go back to 0.2.1. A 0.2.1 server rejects the table: every search it answers, a server already running included, fails with `settings_error: unknown key usage` from its next call on (it reads the file on every call), and a new 0.2.1 server on the file exits at start when it has `--source`, and otherwise starts but answers every call with that error. Removing the table fixes it with no restart. In released 0.2.2, an explicit-source server reports invalid settings and exits at startup. In the current unreleased build it connects before preparation and returns the settings error on the first catalog call; correct it and reconnect to retry. Automatic-source servers report invalid settings on each call.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -109,7 +124,7 @@ The user file's `[ranking]` table can override `model`, `enable_env`, `key_env`,
 | `usage.retention_days` | `30` | lines older than this many days are removed the next time a line is written (1 to 3650) |
 | `usage.skill_names` | `false` | also write the names of the first three results (each name cut to letters, digits, `.`, `_` and `-`) |
 
-Each line (in `usage.jsonl`) holds: the time in UTC to the second; the tool (`discover` for the MCP server, `cli` for the command line); the ranking path (`ai` or `free`, `none` when the call failed) and its reason code; how many results; the status word (`exact`, `good`, `possible`, `weak`, `close`, `no_match`, or `error`); the duration in milliseconds; the error code or `none`; and a random id of this install (kept in `install-id` in the same folder). It never holds your query, a skill's text, a path, your user name or your host name, and it holds a skill's name only when you set `usage.skill_names`. Values come from fixed lists or lowercase codes; anything else is written as `other`.
+Each line (in `usage.jsonl`) holds: the time in UTC to the second; the tool (`discover` for the MCP server, `cli` for ordinary command-line search, `suggest` for task-arrival search); the ranking path (`ai` or `free`, `none` when the call failed) and its reason code; how many results; the status word (`exact`, `good`, `possible`, `weak`, `close`, `no_match`, or `error`); the duration in milliseconds; the error code or `none`; and a random id of this install (kept in `install-id` in the same folder). It never holds your query, a skill's text, a path, your user name or your host name, and it holds a skill's name only when you set `usage.skill_names`. Values come from fixed lists or lowercase codes; anything else is written as `other`.
 
 The folder is owner-only (folder mode 0700, files 0600, no symbolic link followed). If the folder is not yours or is open to your group or to others, nothing is written. Logging never fails a search and never waits for one: every lock is non-blocking, so while another program is trimming old lines a new line is dropped, not waited for, and a write that fails is dropped too. Each dropped line is counted, and `config_show` shows the count as `usage.write_failures` while the log is on.
 

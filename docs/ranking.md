@@ -57,6 +57,12 @@ The answer status uses those existing probabilities locally. `good` requires a s
 
 When the meaning side of the free search is not in use (the meaning index is off, not built yet or out of date, or the model is unavailable), the free order holds only the skills the word search found, and a search with no word hit sends nothing and the free search answers (`empty_roster`) if the catalog is larger than `wide_candidates`; a catalog that fits is still sent whole. The word search reads each skill's name, description and instructions in `SKILL.md` and the file paths and text of its other stored files, so on a large catalog a task that matches a skill only by meaning can be missed while the meaning side is off.
 
+## Task-arrival search
+
+The optional `capalith suggest` command uses this same ranking and calibrated short-answer path on a prepared read-only catalog. By default it requests no new AI inference: a valid cached view is reused; a missing view falls back to free search with reason `cache_miss`. Ordinary `discover` searches retain their existing behavior. A separate trusted `suggestion.allow_paid` opt-in permits the existing provider route; see [settings](settings.md#task-arrival-suggestions).
+
+The command bounds the whole child search with its own operation deadline. Ranking receives the earlier of its normal deadline and the remaining operation budget minus its existing accounting grace. On timeout the command stops its child process group, including the nested provider worker, discards partial output and does not retry. Remote charges and missing receipts remain subject to the same limits below. No host hook is installed, and suggestions are not proof of skill use.
+
 ## Deadline, fallback and continuation
 
 One child process owns both provider requests under an absolute deadline set before worker startup. Each request receives only the remaining time. The parent allows the policy's short grace after that deadline so a cooperating transport can time out and finish usage accounting. A transport that ignores its deadline is killed and reaped at the end of the grace. The parent also stops and reaps a worker whose output exceeds the policy's `max_worker_output_bytes`, returning free results with `provider_error`; input and output share the same deadline. No paid request retries automatically. Local catalog retrieval and cache persistence are additional time. A timeout can still be billed by the remote provider; missing usage remains unknown spend.

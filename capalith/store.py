@@ -2010,6 +2010,8 @@ class Store:
         limit: int | None = None,
         offset: int = 0,
         view_id: str | None = None,
+        cache_only: bool = False,
+        deadline: float | None = None,
     ) -> dict[str, object]:
         from capalith import ranking
 
@@ -2065,6 +2067,8 @@ class Store:
         if view_id is not None and (cached is None or cached[0] != view_id):
             raise StoreError("stale_view")
         if cached is None:
+            if cache_only:
+                return local("cache_miss")
             preferred: dict[str, dict[str, Any]] = {}
             for entry in sorted(
                 snapshot["entries"],
@@ -2081,7 +2085,8 @@ class Store:
             if not skills and roster["total"]:
                 return local("empty_roster")
             try:
-                judged = ranking.rank(query, skills, config)
+                judged = (ranking.rank(query, skills, config) if deadline is None
+                          else ranking.rank(query, skills, config, deadline=deadline))
             except ranking.RankingUnavailable as error:
                 return local(str(error))
             selected = [preferred[n] for n in judged["order"]]

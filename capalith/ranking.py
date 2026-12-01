@@ -13,6 +13,7 @@ import math
 import os
 import re
 import selectors
+import signal
 import stat
 import subprocess
 import sys
@@ -264,10 +265,14 @@ def _worker(payload: dict[str, Any]) -> dict[str, Any]:
             "scores": {n: wide_scores[n] for n in order}, "none_probability": none}
 
 
-def _exchange(command: list[str], payload: bytes, environment: dict[str, str], deadline: float, limit: int) -> subprocess.CompletedProcess:
+def _exchange(
+    command: list[str], payload: bytes, environment: dict[str, str], deadline: float, limit: int,
+    *, kill_group: bool = False,
+) -> subprocess.CompletedProcess:
     """Bound output while sending input; neither pipe can block the deadline."""
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, cwd="/", env=environment, bufsize=0) as child:
+                          stderr=subprocess.DEVNULL, cwd="/", env=environment, bufsize=0,
+                          start_new_session=kill_group) as child:
         try:
             output = bytearray()
             remaining_input = memoryview(payload)
@@ -306,18 +311,33 @@ def _exchange(command: list[str], payload: bytes, environment: dict[str, str], d
                                 raise RankingUnavailable("provider_error")
             code = child.wait(timeout=max(0, deadline - time.monotonic()))
             return subprocess.CompletedProcess(command, code, bytes(output))
+        except BaseException:
+            if kill_group:
+                # The suggestion worker may itself be waiting for a ranking worker.
+                # Kill its owned group before reaping the leader (and releasing its PID).
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            raise
         finally:
             if child.poll() is None:
                 child.kill()
             child.wait()
 
 
-def rank(query: str, skills: dict[str, dict[str, str]], config: Settings) -> dict[str, Any]:
+def rank(
+    query: str, skills: dict[str, dict[str, str]], config: Settings, *, deadline: float | None = None,
+) -> dict[str, Any]:
     if not skills:
         return {"order": [], "scores": {}, "none_probability": 1.0}
     if config.policy["none_key"] in skills:
         raise RankingUnavailable("reserved_name")
-    deadline = time.monotonic() + config.policy["timeout_seconds"]
+    own_deadline = time.monotonic() + config.policy["timeout_seconds"]
+    # Leave the existing accounting grace inside a caller's overall operation budget.
+    deadline = own_deadline if deadline is None else min(own_deadline, deadline - config.policy["worker_grace_seconds"])
+    if deadline <= time.monotonic():
+        raise RankingUnavailable("provider_timeout")
     payload = worker_payload(query, skills, config, deadline)
     encoded = json.dumps(payload).encode()
     if len(encoded) > config.policy["max_cache_bytes"]:

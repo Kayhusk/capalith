@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -42,8 +43,14 @@ class MCPServerTests(unittest.TestCase):
         self.assertEqual(capalith.__version__, server.version)
 
     def test_stdio_server_lists_and_calls_the_four_read_tools(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ):
             temp = Path(temp_dir)
+            # Compare protocol records, not separately evaluated model floats.
+            # A provisioned model can differ slightly across these two processes.
+            config = temp / "settings.toml"
+            config.write_text("[semantic]\nenabled=false\n", encoding="utf-8")
+            config.chmod(0o600)
+            os.environ["CAPALITH_CONFIG"] = str(config)
             source_root = temp / "source"
             bundle = make_skill(source_root, "mcp-demo", b"mcp evidence")
             database = temp / "capalith.sqlite3"
@@ -57,7 +64,9 @@ class MCPServerTests(unittest.TestCase):
             database_before = database.read_bytes()
 
             async def exercise() -> None:
-                async with stdio_client(parameters(database)) as streams:
+                connection = parameters(database)
+                connection.env = {"CAPALITH_CONFIG": str(config)}
+                async with stdio_client(connection) as streams:
                     async with ClientSession(*streams) as session:
                         initialized = await session.initialize()
                         self.assertFalse(
