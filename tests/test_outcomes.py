@@ -276,6 +276,95 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(1, self.report()["suggested_tasks"])
         self.assertEqual(0, self.report()["shown_tasks"])
 
+    def test_json_hint_receipt_correlates_each_saved_skill_version(self):
+        self.task()
+        plain = self.command("suggest", "--db", str(self.database), "--task-id", TASK, payload="outcome-fixture")
+
+        def suggest():
+            result = self.command("suggest", "--db", str(self.database), "--task-id", TASK,
+                                  "--json", payload="outcome-fixture")
+            self.assertEqual((0, ""), (result.returncode, result.stderr))
+            view = json.loads(result.stdout)
+            self.assertEqual({"v", "text", "receipt"}, set(view))
+            self.assertEqual(1, view["v"])
+            self.assertEqual(plain.stdout, view["text"])
+            receipt = view["receipt"]
+            self.assertEqual({"task_id", "suggestion_id", "skills"}, set(receipt))
+            self.assertEqual(TASK, receipt["task_id"])
+            self.assertRegex(receipt["suggestion_id"], r"^[0-9a-f]{64}$")
+            self.assertEqual(1, len(receipt["skills"]))
+            self.assertRegex(receipt["skills"][0], r"^[0-9a-f]{64}$")
+            for private in (str(self.root), "outcome-fixture", "synthetic-private-credential"):
+                self.assertNotIn(private, json.dumps(receipt))
+            return receipt
+
+        first = suggest()
+        skill = self.root / "skills/outcome-fixture/SKILL.md"
+        skill.write_text(skill.read_text() + "\nA synthetic-private-credential fixture revision.\n")
+        store = Store(self.database)
+        scan_local_source(store, store.list_sources()[0].id)
+        second = suggest()
+        self.assertNotEqual(first["suggestion_id"], second["suggestion_id"])
+        self.assertNotEqual(first["skills"], second["skills"])
+        self.assertEqual(second, suggest(), "identical retries keep the saved identity")
+        observations = json.loads(self.command("usage", "task", TASK).stdout)["suggestions"]
+        self.assertEqual(2, len(observations))
+        for receipt in (first, second):
+            saved = next(row for row in observations if row["suggestion_id"] == receipt["suggestion_id"])
+            self.assertEqual(receipt["skills"], saved["skills"])
+        self.assertEqual((0, 0), (self.report()["shown_tasks"], self.report()["opened_tasks"]))
+        for receipt in (first, second):
+            self.record("shown", suggestion_id=receipt["suggestion_id"])
+            self.record("opened", suggestion_id=receipt["suggestion_id"], skill_ref=receipt["skills"][0])
+        report = self.report()
+        self.assertEqual((1, 1, 0, 0), (report["shown_tasks"], report["opened_tasks"],
+                                      report["orphan_events"], report["confirmed_fitting_tasks"]))
+
+    def test_json_receipt_is_absent_without_logging_or_a_task_token(self):
+        for enabled, args in ((False, ["--task-id", TASK]), (True, [])):
+            with self.subTest(logging=enabled, task_token=bool(args)):
+                self.configure(enabled)
+                plain = self.command("suggest", "--db", str(self.database), *args, payload="outcome-fixture")
+                result = self.command("suggest", "--db", str(self.database), "--json", *args, payload="outcome-fixture")
+                self.assertEqual((0, ""), (result.returncode, result.stderr))
+                self.assertEqual({"v": 1, "text": plain.stdout}, json.loads(result.stdout))
+        self.assertEqual([], json.loads(self.command("usage", "task", TASK).stdout)["suggestions"])
+
+    def test_json_receipt_is_absent_when_the_usage_log_is_busy(self):
+        self.task()
+        descriptor = os.open(self.root / "data/capalith/usage/usage.lock", os.O_RDWR)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.command("suggest", "--db", str(self.database), "--task-id", TASK,
+                                  "--json", payload="outcome-fixture")
+            self.assertEqual(0, result.returncode)
+            view = json.loads(result.stdout)
+            self.assertEqual({"v", "text"}, set(view))
+            self.assertIn("exact:", view["text"])
+            self.assertIn("suggestion_observation_unrecorded: 1", result.stderr)
+            self.assertNotIn(TASK, result.stderr)
+        finally:
+            os.close(descriptor)
+        self.assertEqual([], json.loads(self.command("usage", "task", TASK).stdout)["suggestions"])
+
+    def test_json_hook_receipt_is_not_a_shown_or_opened_attestation(self):
+        self.task()
+        result = self.command("suggest", "--db", str(self.database), "--task-id", TASK, "--hook", "--json",
+                              payload={"hook_event_name": "UserPromptSubmit", "prompt": "outcome-fixture",
+                                       "session_id": "synthetic-private-session"})
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+        view = json.loads(result.stdout)
+        self.assertEqual(TASK, view["receipt"]["task_id"])
+        self.assertNotIn("synthetic-private-session", result.stdout)
+        report = self.report()
+        self.assertEqual((1, 0, 0), (report["suggested_tasks"], report["shown_tasks"], report["opened_tasks"]))
+
+    def test_json_mode_stays_silent_without_a_confident_hint(self):
+        result = self.command("suggest", "--db", str(self.database), "--task-id", TASK,
+                              "--json", payload="unrelated synthetic wording")
+        self.assertEqual((0, "", ""), (result.returncode, result.stdout, result.stderr))
+        self.assertEqual([], json.loads(self.command("usage", "task", TASK).stdout)["suggestions"])
+
     def test_cached_ai_confidence_is_recorded_without_task_text(self):
         module = self.root / "outcome_provider.py"
         module.write_text('''
