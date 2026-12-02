@@ -355,12 +355,13 @@ def _validate_answer(answer: dict) -> None:
     """The agent-facing answer: shape, wording and the redirect switch."""
     if answer["detail"] not in ("short", "full"):
         raise SettingsError("settings_error: answer.detail must be short or full")
-    for key, minimum in (("default_limit", 1), ("summary_chars", 20), ("max_matched_words", 0), ("max_redirects", 0), ("max_chars", 0)):
+    for key, minimum in (("default_limit", 1), ("summary_chars", 20), ("max_matched_words", 0), ("max_redirects", 0), ("max_chars", 0),
+                         ("min_word_length", 1), ("good_min_terms", 1), ("common_description_min_skills", 1)):
         if answer[key] < minimum:
             raise SettingsError(f"settings_error: answer.{key} must be at least {minimum}")
     if not 0 <= answer["close_margin"] <= 1:
         raise SettingsError("settings_error: answer.close_margin outside range")
-    for key in ("refuse_below", "good_from", "ai_good_from", "ai_close_margin"):
+    for key in ("refuse_below", "good_from", "ai_good_from", "ai_close_margin", "max_description_frequency"):
         if type(answer[key]) is not float or not 0 <= answer[key] <= 1:
             raise SettingsError(f"settings_error: answer.{key} outside range")
     if any(type(word) is not str or not re.fullmatch(r"\w+", word) for word in answer["hide_words"]):

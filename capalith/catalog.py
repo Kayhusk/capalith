@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import stat
+from collections import Counter
 from dataclasses import dataclass
 
 import yaml
@@ -151,6 +152,12 @@ class DiscoveryEntries:
             self.by_artifact[artifact] = entry
             self.by_key[(artifact, str(entry["content_digest"]))] = entry
             self.by_name.setdefault(str(entry["name"]), []).append(entry)
+        self.description_frequency: Counter[str] = Counter()
+        for versions in self.by_name.values():
+            words: set[str] = set()
+            for entry in versions:
+                words.update(_word_set(str(entry["description"])))
+            self.description_frequency.update(words)
 
 
 def build_discovery(
@@ -343,6 +350,12 @@ def build_discovery(
         "coverage": coverage,
         "query": query,
         "query_terms": list(tokens),
+        "lexical": {
+            "description_count": len(entries_by_name),
+            "description_frequency": {
+                token: lookup.description_frequency[token] for token in tokens
+            },
+        },
         "recommendation": recommendation,
     }
 

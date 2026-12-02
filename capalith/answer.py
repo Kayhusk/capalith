@@ -33,13 +33,29 @@ def _words(text: str) -> tuple[str, ...]:
     return tuple(_WORD.findall(text.casefold()))
 
 
+def _evidence_words(result: dict[str, Any], config: dict[str, Any]) -> set[str]:
+    """Useful query terms, using description frequency in the searched scope."""
+    hidden = {word.casefold() for word in config["hide_words"]}
+    lexical = result.get("lexical", {})
+    count = lexical.get("description_count", 0)
+    frequencies = lexical.get("description_frequency", {})
+    return {
+        word for word in _words(" ".join(result["query_terms"]))
+        if len(word) >= config["min_word_length"]
+        and any(character.isalpha() for character in word)
+        and word not in hidden
+        and not (count and frequencies.get(word, 0) >= config["common_description_min_skills"]
+                 and frequencies[word] / count > config["max_description_frequency"])
+    }
+
+
 def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
     """(status, signal). Replace this function to change what each status means.
 
     Order: an empty result, an exact name, an accepted AI result, then the local `answer.refuse_below` gate.
     `good` requires sufficiently strong AI probabilities, or the user set
-    `answer.good_from` and the meaning score is at or above it and a query word is in the name or
-    description (a common word in the description does not count: `answer.hide_words`). On the free search alone, that is `possible`: on the
+    `answer.good_from`, its meaning threshold is met, and enough useful query
+    terms occur in the name or description. One useful term is only `possible`: on the
     development sets today's "good" was on a wrong first result or a no-answer task as often as on a
     right one. `weak` is for a first result with no such word (only its meaning, or only its instructions
     text, relates); `close` is that case with a near tie; `no_match` is an empty result or a best meaning
@@ -75,15 +91,15 @@ def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
         return "no_match", f"best meaning score {best:.3f} is below answer.refuse_below {config['refuse_below']:g}"
     score = top["score"]
     similarity = score.get("semantic_similarity")
-    hide = {word.casefold() for word in config["hide_words"]}
+    words = _evidence_words(result, config)
     signals = config["signals"]
-    # A word in the name always counts; a word in the description counts unless it is one of the common words
-    # (`answer.hide_words`): "a" in "Tune a violin" says nothing about a task that merely contains "a".
-    description_words = set(_words(str(top.get("description", ""))))
-    distinctive = bool(score.get("description")) and any(t in description_words and t not in hide for t in tokens)
-    if score.get("name") or distinctive:
-        if config["good_from"] and similarity is not None and similarity >= config["good_from"]:
-            return "good", f"meaning score {similarity:.3f} is at or above answer.good_from {config['good_from']:g}, and a query word is in the name or description"
+    name_words = set(_words(str(top["name"]))) if score.get("name") else set()
+    description_words = set(_words(str(top.get("description", "")))) if score.get("description") else set()
+    matched = words & (name_words | description_words)
+    if matched:
+        if (config["good_from"] and similarity is not None and similarity >= config["good_from"]
+                and len(matched) >= config["good_min_terms"]):
+            return "good", f"meaning score {similarity:.3f} meets answer.good_from {config['good_from']:g}, with {len(matched)} useful name or description terms"
         return "possible", "a query word is in the name or description; nothing confirms it"
     if similarity is not None and len(candidates) > 1:
         other = candidates[1]["score"].get("semantic_similarity")
@@ -91,7 +107,7 @@ def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
             return "close", "the first two are within the semantic margin"
     # The wording says what the tag next to the skill says: words shown there are the shared words that are not common.
     shared = top.get("matched_terms", [])
-    visible = any(term.casefold() not in hide for term in shared)
+    visible = any(term.casefold() in words for term in shared)
     if similarity is not None or "ai_relevance" in score:
         return "weak", signals["weak_meaning_body" if visible else "weak_meaning_common" if shared else "weak_meaning"]
     return "weak", signals["weak_body" if visible or not shared else "weak_common"]
@@ -104,9 +120,8 @@ def _summary(description: str, limit: int) -> str:
     return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
 
 
-def _why(candidate: dict[str, Any], status: str, config: dict[str, Any], rank: int) -> str:
-    hidden = {word.casefold() for word in config["hide_words"]}
-    terms = [t for t in candidate["matched_terms"] if t.casefold() not in hidden]
+def _why(candidate: dict[str, Any], status: str, config: dict[str, Any], rank: int, words: set[str]) -> str:
+    terms = [t for t in candidate["matched_terms"] if t.casefold() in words]
     terms = terms[: config["max_matched_words"]]
     if status == "exact" and rank == 0:
         return "exact name"
@@ -151,11 +166,11 @@ def _inspect(candidate: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _entry(candidate: dict[str, Any], sources: dict[str, Any], status: str, config: dict[str, Any], rank: int) -> dict[str, Any]:
+def _entry(candidate: dict[str, Any], sources: dict[str, Any], status: str, config: dict[str, Any], rank: int, words: set[str]) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "name": candidate["name"],
         "summary": _summary(candidate["description"], config["summary_chars"]),
-        "why": _why(candidate, status, config, rank),
+        "why": _why(candidate, status, config, rank, words),
     }
     path = _read_path(sources.get(str(candidate["source_id"])), str(candidate["bundle_path"]))
     if path is not None:
@@ -240,6 +255,7 @@ def shape(
     if (detail or config["detail"]) == "full":
         return result
     sources = {source.id: source for source in store.list_sources()}
+    words = _evidence_words(result, config)
     status, signal = judge(result, config)
     candidates = result["candidates"]
     messages = config["messages"]
@@ -250,7 +266,7 @@ def shape(
     trimmed = ranking_record.get("path") == "ai" and roster.get("sent", 0) < roster.get("total", 0)
     key = "no_match_nearest" if status == "no_match" and trimmed else status
     message = messages[key].format(name=nearest, nearest=nearest, signal=signal, sent=roster.get("sent", 0), total=roster.get("total", 0))
-    entries = [_entry(c, sources, status, config, rank) for rank, c in enumerate(candidates)]
+    entries = [_entry(c, sources, status, config, rank, words) for rank, c in enumerate(candidates)]
     present = {entry["name"] for entry in entries}
     tokens = set(_words(" ".join(result["query_terms"])))
     extras: list[dict[str, Any]] = []
@@ -270,7 +286,7 @@ def shape(
                     continue
                 entry.setdefault("instead", f"for {clause} use {target}")
                 if target not in present and len(extras) < config["max_redirects"]:
-                    extra = _entry(found, sources, "good", config, 1)
+                    extra = _entry(found, sources, "good", config, 1, words)
                     extra["why"] = f"named by {candidate['name']}"
                     extras.append(extra)
                     found_extras.append(found)

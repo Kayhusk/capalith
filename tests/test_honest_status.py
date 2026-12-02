@@ -43,10 +43,14 @@ class StatusTests(unittest.TestCase):
             self.assertEqual("possible", answer.judge(record, CONFIG)[0], similarity)
 
     def test_good_needs_strong_ai_signals_or_a_meaning_score_at_the_users_good_from(self):
-        record = result([candidate("pdf-filler", similarity=0.70)])
+        def free(similarity):
+            return result([candidate("pdf-filler", description="Fill pdf form documents.",
+                                     name_hits=1, description_hits=3, similarity=similarity)],
+                          query="fill pdf form now")
+        record = free(0.70)
         self.assertEqual("good", answer.judge(record, with_good_from(0.70))[0])
-        self.assertEqual("possible", answer.judge(result([candidate("pdf-filler", similarity=0.69)]), with_good_from(0.70))[0])
-        self.assertEqual("possible", answer.judge(result([candidate("pdf-filler", similarity=None)]), with_good_from(0.70))[0])
+        self.assertEqual("possible", answer.judge(free(0.69), with_good_from(0.70))[0])
+        self.assertEqual("possible", answer.judge(free(None), with_good_from(0.70))[0])
         # a high score without a word in the name or description is not good either
         bare = candidate("pdf-filler", similarity=0.95, name_hits=0, description_hits=0)
         self.assertEqual("weak", answer.judge(result([bare]), with_good_from(0.70))[0])
@@ -87,17 +91,19 @@ class StatusTests(unittest.TestCase):
         booking = candidate("booking", description="Book a dentist appointment.", words=("book", "a", "dentist"), description_hits=3)
         self.assertEqual("possible", answer.judge(result([booking], query="book a dentist appointment"), CONFIG)[0])
 
-    def test_a_skill_named_with_a_common_word_is_still_found_and_possible(self):
+    def test_a_hidden_name_word_is_not_evidence_but_an_exact_name_still_is(self):
         named = candidate("how-to-commit", description="Writes commits.", words=("how",), name_hits=1, description_hits=0)
-        self.assertEqual("possible", answer.judge(result([named], query="how is it done"), CONFIG)[0])
+        self.assertEqual("weak", answer.judge(result([named], query="how is it done"), CONFIG)[0])
+        self.assertEqual("exact", answer.judge(result([named], query="how to commit"), CONFIG)[0])
         bare = candidate("why", description="Explains reasons.", words=("why",), name_hits=1, description_hits=0)
         self.assertEqual("possible", answer.judge(result([bare], query="why did the build fail"), CONFIG)[0])
 
-    def test_the_common_words_are_the_settings_list_and_an_empty_list_restores_the_old_rule(self):
+    def test_empty_hide_words_keeps_shape_filters_until_the_owner_changes_them(self):
         self.assertIn("a", defaults()["answer"]["hide_words"])
         violin = candidate("violin-tuning", description="Tune a violin by ear.", words=("a",), description_hits=1)
         record = result([violin], query="book a dentist appointment")
-        self.assertEqual("possible", answer.judge(record, {**CONFIG, "hide_words": []})[0])
+        self.assertEqual("weak", answer.judge(record, {**CONFIG, "hide_words": []})[0])
+        self.assertEqual("possible", answer.judge(record, {**CONFIG, "hide_words": [], "min_word_length": 1})[0])
 
     def shaped_text(self, record):
         return answer.shape(FakeStore([]), record, "short")["_text"]
@@ -178,15 +184,15 @@ class WordsTests(unittest.TestCase):
         self.assertIn("refuse_below", shaped["signal"])
 
     def test_the_tags_are_plain_words(self):
-        both = self.shaped([candidate("pdf-filler", similarity=0.8, words=("pdf", "form"))])["candidates"][0]["why"]
+        both = self.shaped([candidate("pdf-filler", similarity=0.8, words=("pdf", "form"))], query="fill pdf form")["candidates"][0]["why"]
         self.assertEqual("matched by meaning and your words 'pdf', 'form'", both)
-        words = self.shaped([candidate("pdf-filler", words=("pdf",))])["candidates"][0]["why"]
+        words = self.shaped([candidate("pdf-filler", words=("pdf",))], query="pdf")["candidates"][0]["why"]
         self.assertEqual("matched by your words 'pdf'", words)
         meaning = self.shaped([candidate("pdf-filler", similarity=0.8, words=(), name_hits=0, description_hits=0)])["candidates"][0]["why"]
         self.assertEqual("matched by meaning", meaning)
         bare = self.shaped([candidate("pdf-filler", words=())])["candidates"][0]["why"]
         self.assertEqual("matched by words only", bare)
-        text = self.shaped([candidate("pdf-filler", similarity=0.8, words=("pdf", "form"))])["_text"]
+        text = self.shaped([candidate("pdf-filler", similarity=0.8, words=("pdf", "form"))], query="fill pdf form")["_text"]
         self.assertIn("(matched by meaning and your words 'pdf', 'form')", text)
         self.assertNotIn("[", text)
 
