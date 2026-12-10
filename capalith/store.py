@@ -665,6 +665,10 @@ class Store:
         self.path = Path(os.path.abspath(path))
         self.read_only = read_only
 
+    def create_parent_directory(self) -> None:
+        """Create missing catalog folders without following symbolic links."""
+        os.close(self._open_parent(create=True))
+
     def _open_parent(self, *, create: bool = False) -> int:
         descriptor = os.open("/", _DIRECTORY_OPEN_FLAGS)
         try:

@@ -303,6 +303,8 @@ The semantic model uses the network only during `python3 -m capalith.semantic pr
 
 These commands are optional. Use them when you want direct control of database placement, source lifecycle, or scan timing instead of source-selected MCP startup.
 
+For these commands, `--db` must name the real database path: symbolic links in its folders or at the database file are refused, including links you own. Earlier versions resolved those links before opening the catalog. A refused link now exits 1 with `catalog_link_refused` and asks you to pass the real path with `--db`. Plain paths, including relative paths and new catalog folders, still work.
+
 ```bash
 DB="${DB:-capalith.sqlite3}"
 ROOT="/path/to/a/skills/root"

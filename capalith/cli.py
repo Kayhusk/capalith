@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import sqlite3
@@ -14,7 +15,7 @@ from capalith import __version__, usage
 from capalith.catalog import CatalogError
 from capalith.identity import BundleEntryError
 from capalith.intake import review_git_source, scan_git_source, scan_local_source
-from capalith.store import Source, Store, StoreError, StoreSchemaNewer
+from capalith.store import LinkInPath, Source, Store, StoreError, StoreSchemaNewer
 from capalith.settings import SettingsError, load_settings
 
 
@@ -48,7 +49,7 @@ def _existing_store(database: Path) -> Store:
 def _add_local(database: Path, locator: str) -> dict[str, object]:
     store = Store(database)
     root = store.validate_local_source(Path(locator))
-    database.parent.mkdir(parents=True, exist_ok=True)
+    store.create_parent_directory()
     store.initialize()
     return _source_value(store.add_local_source(root))
 
@@ -58,7 +59,7 @@ def _add_git(
 ) -> dict[str, object]:
     store = Store(database)
     store.validate_git_source(locator, requested_ref)
-    database.parent.mkdir(parents=True, exist_ok=True)
+    store.create_parent_directory()
     store.initialize()
     return _source_value(store.add_git_source(locator, requested_ref))
 
@@ -257,10 +258,7 @@ REF must be refs/heads/NAME or refs/tags/NAME.""",
         os.environ["CAPALITH_CONFIG"] = arguments.config
     try:
         load_settings()
-        try:
-            database = Path(arguments.db).resolve(strict=False)
-        except RuntimeError as error:
-            raise StoreError(f"could not resolve database path: {arguments.db}") from error
+        database = Path(os.path.abspath(arguments.db))
         command_arguments = arguments.arguments
         if arguments.command == "config" and command_arguments == ["show"]:
             value = _configuration_report(database)
@@ -354,7 +352,10 @@ REF must be refs/heads/NAME or refs/tags/NAME.""",
             usage.record_search("cli", search_started, error=(
                 "catalog_newer" if isinstance(error, StoreSchemaNewer) else
                 "invalid_request" if isinstance(error, CatalogError) else "database_unavailable"))
-        print("\\n".join(str(error).splitlines()), file=stderr)
+        if isinstance(error, LinkInPath) or isinstance(error, OSError) and error.errno == errno.ELOOP:
+            print("catalog_link_refused: --db path contains a symbolic link. Pass the real path with --db.", file=stderr)
+        else:
+            print("\\n".join(str(error).splitlines()), file=stderr)
         return 1
     finally:
         if arguments.config:

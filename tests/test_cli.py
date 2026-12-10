@@ -4,7 +4,7 @@ import io
 import json
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import chdir, closing
 import subprocess
 import tempfile
 import unittest
@@ -85,6 +85,96 @@ def make_related_skill(root: Path, name: str, requires: tuple[str, ...] = ()) ->
         encoding="utf-8",
     )
     return bundle
+
+
+class CliDatabasePathTests(unittest.TestCase):
+    """The --db boundary uses Store's no-follow rule, regardless of link owner."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        config = self.root / "settings.toml"
+        config.write_text("", encoding="utf-8")
+        config.chmod(0o600)
+        environment = patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.source = self.root / "skills"
+        make_skill(self.source)
+
+    def assert_link_refused(self, database: Path, *arguments: str | Path) -> None:
+        status, payload, error = invoke(database, *arguments)
+        self.assertEqual(1, status)
+        self.assertIsNone(payload)
+        self.assertIn("symbolic link", error)
+        self.assertIn("--db", error)
+
+    def test_plain_relative_database_can_be_created_and_read(self) -> None:
+        with chdir(self.root):
+            database = Path("new/nested/catalog.sqlite3")
+            added = succeed(self, database, "source", "add-local", self.source)
+            self.assertEqual(str(self.source), added["locator"])
+            self.assertEqual([added], succeed(self, database, "source", "list"))
+            self.assertTrue(database.is_file())
+
+    def test_link_in_shared_directory_is_refused_before_reading_catalog(self) -> None:
+        real = self.root / "real"
+        real.mkdir()
+        database = real / "catalog.sqlite3"
+        Store(database).initialize()
+        before = snapshot_database_state(database)
+        shared = self.root / "shared"
+        shared.mkdir(mode=0o777)
+        shared.chmod(0o777)  # Other users can replace the link, even though this test creates it.
+        linked = shared / "catalog-folder"
+        linked.symlink_to(real, target_is_directory=True)
+
+        for command in (("source", "list"), ("config", "show")):
+            with self.subTest(command=command):
+                self.assert_link_refused(linked / database.name, *command)
+                self.assertEqual(before, snapshot_database_state(database))
+
+    def test_caller_owned_database_file_link_is_also_refused(self) -> None:
+        database = self.root / "real.sqlite3"
+        Store(database).initialize()
+        before = snapshot_database_state(database)
+        linked = self.root / "linked.sqlite3"
+        linked.symlink_to(database)
+
+        self.assert_link_refused(linked, "source", "list")
+        self.assertEqual(before, snapshot_database_state(database))
+
+    def test_creating_catalog_does_not_make_folders_behind_a_link(self) -> None:
+        real = self.root / "real"
+        real.mkdir()
+        linked = self.root / "linked"
+        linked.symlink_to(real, target_is_directory=True)
+
+        for command in (
+            ("source", "add-local", self.source),
+            ("source", "add-git", "https://example.invalid/skills.git", "refs/heads/main"),
+        ):
+            with self.subTest(command=command[:2]):
+                self.assert_link_refused(linked / "new/nested/catalog.sqlite3", *command)
+                self.assertEqual([], list(real.iterdir()))
+
+    def test_dangling_database_link_does_not_create_its_target(self) -> None:
+        target = self.root / "absent.sqlite3"
+        linked = self.root / "linked.sqlite3"
+        linked.symlink_to(target)
+
+        self.assert_link_refused(linked, "source", "add-local", self.source)
+        self.assertFalse(target.exists())
+
+    def test_non_directory_error_is_not_reported_as_a_link(self) -> None:
+        plain_file = self.root / "plain-file"
+        plain_file.write_text("preserve", encoding="utf-8")
+        status, payload, error = invoke(plain_file / "catalog.sqlite3", "source", "add-local", self.source)
+
+        self.assertEqual((1, None), (status, payload))
+        self.assertNotIn("catalog_link_refused", error)
+        self.assertEqual("preserve", plain_file.read_text(encoding="utf-8"))
 
 
 class CliTests(unittest.TestCase):
