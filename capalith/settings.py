@@ -123,16 +123,15 @@ def load_settings_file(
 ) -> dict[str, Any]:
     # Reuse the store's descriptor-anchored no-follow traversal. The import is
     # deferred so the store can itself use settings without an import cycle.
-    from capalith.store import Store, StoreError
+    from capalith.store import Store, StoreError, directory_trust_issue
 
     try:
         parent = Store(path)._open_parent()
         try:
-            directory = os.fstat(parent)
-            if directory.st_uid != os.geteuid():
-                raise _untrusted("directory", path.parent, "belongs to another user", None)
-            if directory.st_mode & 0o022:
-                raise _untrusted("directory", path.parent, "can be written by group or others", "chmod go-w {path}")
+            issue = directory_trust_issue(parent)
+            if issue:
+                fix = "chmod go-w {path}" if issue == "can be written by group or others" else None
+                raise _untrusted("directory", path.parent, issue, fix)
             descriptor = os.open(
                 path.name,
                 os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,

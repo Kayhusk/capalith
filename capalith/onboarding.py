@@ -154,7 +154,7 @@ def prepare_catalog(
         if kind == "local":
             store.validate_local_source(Path(locator))
     try:
-        parent_descriptor = store._open_parent(create=True)
+        parent_descriptor = store._open_parent(create=True, trusted=True)
     except LinkInPath as error:   # the open itself refused a link; any other failure passes on unchanged
         raise StoreLinkRefused(error.link) from error
     try:

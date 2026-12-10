@@ -322,6 +322,20 @@ class StoreError(Exception):
     pass
 
 
+def directory_trust_issue(descriptor: int) -> str | None:
+    """The shared settings/catalog policy, on the held immediate directory.
+
+    Ancestors retain the no-follow traversal policy; their ownership/modes are
+    not checked. A sticky bit does not excuse a writable destination directory.
+    """
+    directory = os.fstat(descriptor)
+    if directory.st_uid != os.geteuid():
+        return "belongs to another user"
+    if directory.st_mode & 0o022:
+        return "can be written by group or others"
+    return None
+
+
 class StoreLinkRefused(StoreError):
     """A link in the path of the catalog's folder is refused on purpose; this says which part is the link and what to do.
     The text names only that part of the owner's own path, shown through `visible`."""
@@ -669,7 +683,7 @@ class Store:
         """Create missing catalog folders without following symbolic links."""
         os.close(self._open_parent(create=True))
 
-    def _open_parent(self, *, create: bool = False) -> int:
+    def _open_parent(self, *, create: bool = False, trusted: bool = False) -> int:
         descriptor = os.open("/", _DIRECTORY_OPEN_FLAGS)
         try:
             for depth, part in enumerate(self.path.parent.parts[1:], start=2):
@@ -693,6 +707,10 @@ class Store:
                     raise
                 os.close(descriptor)
                 descriptor = child
+            if trusted:
+                issue = directory_trust_issue(descriptor)
+                if issue:
+                    raise StoreError(f"catalog directory {issue}")
             return descriptor
         except BaseException:
             os.close(descriptor)
@@ -703,7 +721,7 @@ class Store:
         database_descriptor: int | None = None
         connection: sqlite3.Connection | None = None
         try:
-            parent_descriptor = self._open_parent()
+            parent_descriptor = self._open_parent(trusted=True)
             if self.read_only:
                 database_descriptor = os.open(
                     self.path.name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600, dir_fd=parent_descriptor)
@@ -745,7 +763,7 @@ class Store:
                     path_stat.st_ino,
                 ):
                     raise StoreError("database file changed while being opened")
-                verification_descriptor = self._open_parent()
+                verification_descriptor = self._open_parent(trusted=True)
                 try:
                     if (
                         os.fstat(parent_descriptor).st_dev,

@@ -136,7 +136,11 @@ class RankingTests(unittest.TestCase):
             root = Path(temporary)
             for name in ("alpha", "beta", "zeta"):
                 make_catalog_skill(root / "source", name, description=f"Common primary {name} instructions.")
-            store = Store(root / "catalog.sqlite3")
+            # Ranking-pointer trust tests change root's permissions. Keep the
+            # catalog in its own trusted directory so they still test fallback.
+            catalog_directory = root / "catalog"
+            catalog_directory.mkdir(mode=0o700)
+            store = Store(catalog_directory / "catalog.sqlite3")
             store.initialize()
             source = store.add_local_source(root / "source")
             scan_local_source(store, source.id)
