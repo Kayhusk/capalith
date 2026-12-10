@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -54,6 +55,8 @@ def call(body, *, timeout, **context):
         return {"model": body["model"], "answers": {"which": {"type": "choice", "choice": "alien", "probabilities": {"alien": True}}}}
     if mode == "wrong_model":
         body["model"] = "unmeasured-alias"
+    if "untrust_cache" in context:
+        os.chmod(context["untrust_cache"], 0o702)
     if not narrow:
         if "primary_description" in context:
             assert q["criteria"]["alpha"] == context["primary_description"]
@@ -85,6 +88,52 @@ def call(body, *, timeout, **context):
 
 @patch.dict(os.environ, {"CAPALITH_SEMANTIC_MODEL": "/missing-capalith-test-model"})
 class RankingTests(unittest.TestCase):
+    def test_untrusted_cache_continuation_names_the_problem_without_another_call(self):
+        with self.setup_search() as (root, store, _, _):
+            record = store.discover("common", limit=1)
+            calls = (root / "calls").read_bytes()
+            cache = root / "cache"
+            cache.chmod(0o702)
+            with self.assertRaises(StoreError) as raised:
+                store.discover("common", limit=1, offset=1, view_id=record["retrieval"]["view_id"])
+            self.assertIn(str(cache), str(raised.exception))
+            self.assertIn("chmod go-w", str(raised.exception))
+            self.assertEqual(calls, (root / "calls").read_bytes())
+
+    def test_refused_cache_directory_warns_in_full_short_cli_and_silent_suggestion(self):
+        from capalith import answer
+        from capalith.suggest import command
+        from tests.test_cli import invoke
+        with self.setup_search() as (root, store, _, _):
+            cache = root / "cache"
+            cache.mkdir(mode=0o700)
+            cache.chmod(0o702)
+            record = store.discover("common")
+            self.assertEqual("cache_unavailable", record["ranking"]["reason"])
+            warning = record["ranking"].get("warning", "")
+            self.assertIn(str(cache), warning)
+            self.assertIn("chmod go-w", warning)
+            short = answer.shape(store, record, "short")
+            self.assertIn(warning, short["_text"])
+            self.assertFalse((root / "calls").exists())
+            code, payload, error = invoke(store.path, "discover", "common")
+            self.assertEqual(0, code)
+            self.assertIn(str(cache), error)
+            self.assertIn("warning", payload["ranking"])
+            output, diagnostics = io.StringIO(), io.StringIO()
+            self.assertEqual(0, command(["--db", str(store.path)], io.StringIO("common"), output, diagnostics))
+            self.assertEqual("", output.getvalue())
+            self.assertIn(str(cache), diagnostics.getvalue())
+            self.assertIn("chmod go-w", diagnostics.getvalue())
+
+    def test_cache_becoming_untrusted_after_provider_response_is_also_loud(self):
+        with self.setup_search() as (root, store, _, config):
+            config["context"]["untrust_cache"] = str(root / "cache")
+            (root / "ranking.json").write_text(json.dumps(config))
+            result = store.discover("common")
+            self.assertEqual("cache_unavailable", result["ranking"]["reason"])
+            self.assertIn(str(root / "cache"), result["ranking"].get("warning", ""))
+
     def test_agent_status_uses_both_ai_signals_without_another_provider_call(self):
         from capalith import answer
         with self.setup_search() as (root, store, _, _):

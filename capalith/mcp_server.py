@@ -26,7 +26,7 @@ from capalith.catalog import CatalogError
 from capalith import answer, usage
 from capalith.cli import _configuration_report
 from capalith.onboarding import discover_sources, prepare_catalog
-from capalith.store import Store, StoreError, StoreLinkRefused, StoreSchemaNewer
+from capalith.store import Store, StoreError, StoreDirectoryUntrusted, StoreLinkRefused, StoreSchemaNewer
 from capalith.settings import SettingsError, defaults, load_settings, settings_snapshot
 from capalith.textsafe import visible
 
@@ -424,7 +424,7 @@ def create_server(
                             # A hard task cancellation must not launch a second thread on the next request.
                             setup_error = _SETUP_CANCELLED
                             raise
-                        except (StoreSchemaNewer, StoreLinkRefused, SettingsError) as error:
+                        except (StoreSchemaNewer, StoreLinkRefused, StoreDirectoryUntrusted, SettingsError) as error:
                             setup_error = str(error)
                         except Exception:
                             setup_error = _SETUP_FAILED
@@ -483,7 +483,7 @@ def create_server(
                             if not roots:
                                 return _failure(_no_sources_text(searched))
                             database = await run_sync(lambda: prepare_catalog(roots))
-                        except (StoreSchemaNewer, StoreLinkRefused) as error:
+                        except (StoreSchemaNewer, StoreLinkRefused, StoreDirectoryUntrusted) as error:
                             return _failure(str(error))        # fixed texts: two numbers, or the owner's own link, escaped
                         except Exception:
                             return _failure(_SETUP_FAILED)
@@ -515,7 +515,7 @@ def create_server(
             return _success(value)
         except SettingsError as error:
             return _failure(str(error))
-        except (StoreSchemaNewer, StoreLinkRefused) as error:
+        except (StoreSchemaNewer, StoreLinkRefused, StoreDirectoryUntrusted) as error:
             return _failure(str(error))
         except StoreError as error:
             code = str(error).partition(":")[0]

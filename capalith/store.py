@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import grp
 import json
 import math
 import os
 import posixpath
+import pwd
 import re
 import errno
 import sqlite3
@@ -24,7 +26,7 @@ from urllib.parse import quote, urlsplit
 
 from capalith import semantic
 from capalith.settings import defaults, load_settings, settings_operation
-from capalith.textsafe import visible
+from capalith.textsafe import visible, untrusted_path_message
 from capalith.catalog import (
     CATALOG_FORMAT_VERSION,
     CatalogObservation,
@@ -322,18 +324,59 @@ class StoreError(Exception):
     pass
 
 
-def directory_trust_issue(descriptor: int) -> str | None:
-    """The shared settings/catalog policy, on the held immediate directory.
+def _private_primary_group(gid: int) -> bool:
+    """Verify a user-private group using both supplementary and primary members.
+
+    Group records alone omit users whose primary gid names the group. Unknown
+    or incomplete account information grants no exception; no account values
+    are included in diagnostics or retained across operations.
+    """
+    try:
+        user = pwd.getpwuid(os.geteuid())
+        group = grp.getgrgid(gid)
+        users = pwd.getpwall()
+        return (
+            gid == os.getegid() == user.pw_gid
+            and group.gr_gid == gid
+            and group.gr_name == user.pw_name
+            and all(name == user.pw_name for name in group.gr_mem)
+            and any(entry.pw_name == user.pw_name and entry.pw_uid == user.pw_uid
+                    and entry.pw_gid == gid for entry in users)
+            and all(entry.pw_name == user.pw_name for entry in users if entry.pw_gid == gid)
+        )
+    except (KeyError, OSError):
+        return False
+
+
+def directory_trust_issue(descriptor: int, *, catalog: bool = False) -> str | None:
+    """Shared immediate-directory policy, with explicit catalog-only exceptions.
 
     Ancestors retain the no-follow traversal policy; their ownership/modes are
-    not checked. A sticky bit does not excuse a writable destination directory.
+    not checked. Catalogs allow protected root ownership and a verified user-
+    private group; settings remain caller-owned with no group/other writes.
+    A sticky bit never excuses other-writability.
     """
     directory = os.fstat(descriptor)
-    if directory.st_uid != os.geteuid():
+    if directory.st_uid != os.geteuid() and not (catalog and directory.st_uid == 0):
         return "belongs to another user"
-    if directory.st_mode & 0o022:
+    writable = directory.st_mode & 0o022
+    if writable and not (
+        catalog and not (writable & 0o002) and directory.st_uid != 0
+        and directory.st_uid == os.geteuid() and _private_primary_group(directory.st_gid)
+    ):
         return "can be written by group or others"
     return None
+
+
+class StoreDirectoryUntrusted(StoreError):
+    """Only this known safe diagnostic may expose a storage directory path."""
+
+    def __init__(self, folder: Path, why: str) -> None:
+        super().__init__(untrusted_path_message(
+            "catalog_directory_untrusted", "directory", folder, why,
+            "chmod go-w {path}" if why == "can be written by group or others" else None,
+            "Choose a protected folder owned by you or root, or pass --db to a trusted folder.",
+        ))
 
 
 class StoreLinkRefused(StoreError):
@@ -708,9 +751,9 @@ class Store:
                 os.close(descriptor)
                 descriptor = child
             if trusted:
-                issue = directory_trust_issue(descriptor)
+                issue = directory_trust_issue(descriptor, catalog=True)
                 if issue:
-                    raise StoreError(f"catalog directory {issue}")
+                    raise StoreDirectoryUntrusted(self.path.parent, issue)
             return descriptor
         except BaseException:
             os.close(descriptor)
@@ -2047,7 +2090,7 @@ class Store:
             view_prefix="d1",
         )
 
-        def local(reason: str) -> dict[str, object]:
+        def local(reason: str, warning: str | None = None) -> dict[str, object]:
             result = self._discover_local(
                 query,
                 source_ids=source_ids,
@@ -2056,6 +2099,8 @@ class Store:
                 view_id=view_id,
             )
             result["ranking"] = {"path": "free", "reason": reason}
+            if warning is not None:
+                result["ranking"]["warning"] = warning
             return result
 
         try:
@@ -2082,6 +2127,12 @@ class Store:
         views = ranking.Views(config)
         try:
             cached = views.get(key)
+        except StoreDirectoryUntrusted as error:
+            if view_id is not None:
+                # An AI continuation cannot become a free page; preserve the
+                # actionable storage refusal rather than masking it as stale.
+                raise
+            return local("cache_unavailable", f"ranking_cache_untrusted: {error}")
         except (OSError, sqlite3.Error, ValueError, StoreError):
             if view_id is not None:
                 raise StoreError("stale_view") from None
@@ -2137,6 +2188,8 @@ class Store:
             result["retrieval"] = {"method": "typesafe_choice_verified"}
             try:
                 cached = views.put(key, result)
+            except StoreDirectoryUntrusted as error:
+                return local("cache_unavailable", f"ranking_cache_untrusted: {error}")
             except (OSError, sqlite3.Error, ValueError, StoreError):
                 return local("cache_unavailable")
         current_view, result = cached

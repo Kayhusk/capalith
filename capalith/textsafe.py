@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unicodedata
+import shlex
 
 # Control, direction, separator, surrogate, private-use and unassigned characters can't be allowed to end a line
 # or reorder text inside an answer, an error or advice a person copies.
@@ -19,3 +20,15 @@ def visible(text: object) -> str:
         else (f"\\x{ord(char):02x}" if ord(char) < 256 else f"\\u{ord(char):04x}" if ord(char) < 0x10000 else f"\\U{ord(char):08x}")
         for char in str(text)
     )
+
+
+def untrusted_path_message(code: str, kind: str, path: object, why: str,
+                           fix: str | None, fallback: str) -> str:
+    """One escaped path and shell-safe repair format for settings and storage."""
+    if fix and not is_safe(path):
+        hint = "The path holds control characters, so no command is offered: rename it, then repeat."
+    elif fix:
+        hint = f"Fix: {fix.format(path=shlex.quote(str(path)))}"
+    else:
+        hint = fallback
+    return f"{code}: {kind}: {visible(path)} {why}. {hint}"

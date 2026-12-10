@@ -16,13 +16,12 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shlex
 import stat
 import string
 import tomllib
 from typing import Any
 
-from capalith.textsafe import is_safe, visible
+from capalith.textsafe import visible, untrusted_path_message
 
 
 class SettingsError(ValueError):
@@ -109,13 +108,10 @@ def _untrusted(kind: str, path: Path, why: str, fix: str | None) -> SettingsErro
     The path is shown with control characters as code points, the command is shell-quoted, and a path that
     holds control characters is offered no command at all.
     """
-    if fix and not is_safe(path):
-        hint = "The path holds control characters, so no command is offered: rename it, then repeat."
-    elif fix:
-        hint = f"Fix: {fix.format(path=shlex.quote(str(path)))}"
-    else:
-        hint = "Use a plain file or folder that you own, or point CAPALITH_CONFIG at one."
-    return SettingsError(f"settings_untrusted: {kind}: {visible(path)} {why}. {hint}")
+    return SettingsError(untrusted_path_message(
+        "settings_untrusted", kind, path, why, fix,
+        "Use a plain file or folder that you own, or point CAPALITH_CONFIG at one.",
+    ))
 
 
 def load_settings_file(

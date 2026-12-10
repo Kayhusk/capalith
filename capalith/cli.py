@@ -364,5 +364,8 @@ REF must be refs/heads/NAME or refs/tags/NAME.""",
             else:
                 os.environ["CAPALITH_CONFIG"] = old_config
 
+    warning = value.get("ranking", {}).get("warning") if arguments.command == "discover" else None
+    if warning:
+        print(f"Warning: {warning}", file=stderr)
     stdout.write(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n")
     return 0

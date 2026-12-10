@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import grp
 import os
 from pathlib import Path
+import pwd
 import stat
 import tempfile
 import unittest
@@ -13,6 +15,38 @@ from capalith.onboarding import prepare_catalog
 from capalith.settings import SettingsError, load_settings_file
 from capalith.store import Store, StoreError
 from tests.helpers import make_skill, open_descriptors
+
+
+@contextmanager
+def private_group(*, members=(), primary_shared=False, group_name="fixture-user", unavailable=False,
+                  empty_users=False, primary_gid_offset=0):
+    """Model both Unix membership databases without changing host accounts."""
+    user = pwd.struct_passwd(("fixture-user", "x", os.geteuid(), os.getegid() + primary_gid_offset, "", "/unused", "/unused"))
+    other = pwd.struct_passwd(("another-user", "x", os.geteuid() + 1, os.getegid(), "", "/unused", "/unused"))
+    group = grp.struct_group((group_name, "x", os.getegid(), list(members)))
+    with (
+        patch("pwd.getpwuid", return_value=user),
+        patch("pwd.getpwall", return_value=[] if empty_users else [user, other] if primary_shared else [user]),
+        patch("grp.getgrgid", side_effect=KeyError if unavailable else None, return_value=group),
+    ):
+        yield
+
+
+@contextmanager
+def directory_owner(folder: Path, uid: int):
+    original = os.fstat
+    selected = folder.stat()
+
+    def information(descriptor):
+        info = original(descriptor)
+        if (info.st_dev, info.st_ino) == (selected.st_dev, selected.st_ino):
+            fields = list(info)
+            fields[4] = uid
+            return os.stat_result(fields)
+        return info
+
+    with patch("os.fstat", side_effect=information):
+        yield
 
 
 @contextmanager
@@ -50,7 +84,7 @@ class CatalogDirectoryTrustTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
 
     def test_catalog_creation_refuses_group_or_other_writable_directory(self):
-        for mode in (0o770, 0o775, 0o702, 0o777, 0o1777):
+        for mode in (0o702, 0o777, 0o1777):
             with self.subTest(mode=oct(mode)):
                 self.folder.chmod(mode)
                 before = open_descriptors()
@@ -71,7 +105,7 @@ class CatalogDirectoryTrustTests(unittest.TestCase):
         store.initialize()
         contents = self.database.read_bytes()
         for read_only in (False, True):
-            for mode in (0o775, 0o702):
+            for mode in (0o702, 0o777):
                 with self.subTest(read_only=read_only, mode=oct(mode)):
                     self.folder.chmod(mode)
                     with self.assertRaises(StoreError):
@@ -101,7 +135,7 @@ class CatalogDirectoryTrustTests(unittest.TestCase):
     def test_preparation_refuses_untrusted_directory_before_creating_a_lock(self):
         source = self.root / "skills"
         make_skill(source)
-        for mode in (0o775, 0o702, 0o1777):
+        for mode in (0o702, 0o1777):
             with self.subTest(mode=oct(mode)):
                 self.folder.chmod(mode)
                 with self.assertRaises(StoreError):
@@ -145,6 +179,56 @@ class CatalogDirectoryTrustTests(unittest.TestCase):
         with foreign_directory(self.folder), self.assertRaisesRegex(SettingsError, "belongs to another user"):
             load_settings_file(settings)
         self.assertEqual({"version": 1}, load_settings_file(settings))
+
+    def test_private_primary_group_writes_are_accepted_only_for_catalogs(self):
+        for mode in (0o770, 0o775):
+            self.folder.chmod(mode)
+            with self.subTest(mode=oct(mode)), private_group(members=("fixture-user",)):
+                Store(self.database).initialize()
+                self.assertEqual([], Store(self.database, read_only=True).list_sources())
+                settings = self.folder / "settings.toml"
+                settings.write_text("version = 1\n")
+                with self.assertRaises(SettingsError):
+                    load_settings_file(settings)
+
+    def test_shared_or_unverifiable_groups_are_refused(self):
+        self.folder.chmod(0o775)
+        for options in ({"members": ("another-user",)}, {"primary_shared": True},
+                        {"group_name": "shared-group"}, {"unavailable": True},
+                        {"empty_users": True}, {"primary_gid_offset": 1}):
+            with self.subTest(options=options), private_group(**options), self.assertRaises(StoreError):
+                Store(self.database).initialize()
+        self.assertFalse(self.database.exists())
+
+    def test_root_owned_nonwritable_directory_allows_read_only_catalog(self):
+        Store(self.database).initialize()
+        self.folder.chmod(0o755)
+        before = self.database.read_bytes()
+        with directory_owner(self.folder, 0):
+            self.assertEqual([], Store(self.database, read_only=True).list_sources())
+        self.assertEqual(before, self.database.read_bytes())
+
+    def test_root_owned_shared_writable_directory_is_refused(self):
+        Store(self.database).initialize()
+        self.folder.chmod(0o775)
+        with directory_owner(self.folder, 0), private_group(), self.assertRaises(StoreError):
+            Store(self.database, read_only=True).list_sources()
+
+    def test_refusal_names_the_folder_and_quotes_the_fix_without_raw_controls(self):
+        for name in ("folder with 'quotes'", "folder\nforged"):
+            folder = self.root / name
+            folder.mkdir(mode=0o700)
+            folder.chmod(0o702)
+            with self.subTest(name=name), self.assertRaises(StoreError) as raised:
+                Store(folder / "catalog.sqlite3").initialize()
+            from capalith.textsafe import visible
+            self.assertIn(visible(folder), str(raised.exception))
+            self.assertNotIn("\n", str(raised.exception))
+            if "\n" in name:
+                self.assertNotIn("chmod", str(raised.exception))
+            else:
+                import shlex
+                self.assertIn("chmod go-w " + shlex.quote(str(folder)), str(raised.exception))
 
 
 if __name__ == "__main__":
