@@ -3,6 +3,9 @@
 ## Unreleased
 
 - CLI catalog commands no longer resolve symbolic links in `--db` before Store can refuse them. Linked folders and database files that previously worked, including caller-owned links, now fail with `catalog_link_refused` and advice to pass the real path. Creating catalog folders uses Store's existing no-follow traversal, so it does not write behind a refused link. Plain and relative database paths still work.
+- New catalog folders use owner-only mode 0700 (further restricted by the process umask). Previously, they used `mkdir`'s umask-based defaults, often 0755; newly created folders are no longer readable by other users by default. Existing folder permissions are unchanged.
+- `--db` now normalizes `..` lexically, without following links first. For example, `--db link/../x.sqlite3` selects `x.sqlite3` beside `link`; previously it selected the file in the link target's parent directory.
+- On macOS, absolute `--db` paths through linked system folders such as `/tmp` or `/var/folders` (`$TMPDIR`) are now refused too. Scripts using those paths must pass the real filesystem path instead.
 
 - `capalith suggest --json` optionally wraps a nonempty hint with its exact saved suggestion ID and ordered opaque skill version references. Receipts are absent without a task token, when usage logging is off or when generation cannot be saved. Default hint text and silent abstention stay unchanged; shown and opened still require separate host attestations. No new log, event schema, hook or network use is added.
 

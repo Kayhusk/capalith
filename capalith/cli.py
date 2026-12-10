@@ -49,7 +49,7 @@ def _existing_store(database: Path) -> Store:
 def _add_local(database: Path, locator: str) -> dict[str, object]:
     store = Store(database)
     root = store.validate_local_source(Path(locator))
-    os.close(store._open_parent(create=True))
+    store.create_parent_directory()
     store.initialize()
     return _source_value(store.add_local_source(root))
 
@@ -59,7 +59,7 @@ def _add_git(
 ) -> dict[str, object]:
     store = Store(database)
     store.validate_git_source(locator, requested_ref)
-    os.close(store._open_parent(create=True))
+    store.create_parent_directory()
     store.initialize()
     return _source_value(store.add_git_source(locator, requested_ref))
 
