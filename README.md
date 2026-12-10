@@ -149,9 +149,9 @@ possible: Possible match. Read the first summary before you load it.
    read: <your home folder>/.claude/skills/tide-tables/SKILL.md
 ```
 
-The first skill is the one that fits; the other two are listed only because a search lists up to three skills by default. Read the first word and the first summary, not the whole list.
+The first skill is the one that fits; the other two are listed only because a search lists up to three skills by default. Read the status and the first summary, not the whole list.
 
-The first word says how far to trust the answer. A result marked `possible` or `weak` is a candidate to check, not a promise:
+The status word says how far to trust the answer. A storage warning may precede it; address that warning even when free results remain usable. A result marked `possible` or `weak` is a candidate to check, not a promise:
 
 - `exact`: the skill's name is what you asked for.
 - `good`: AI ranking strongly favors the first skill and its verification strongly favors some skill fitting, with no near tie; or you set the free search's `answer.good_from` (off by default). This reports the model's signal, not a guarantee that the skill fits. See [settings](docs/settings.md).
@@ -235,7 +235,9 @@ Root symlinks and linked category or skill directories, including links nested i
 
 The catalog lives under `$XDG_DATA_HOME/capalith/catalogs`, or `~/.local/share/capalith/catalogs` by default. Its path depends on the selected sources and their order, so clients with the same selection and data directory reuse one catalog. First search and changed context prepare the catalog. Searches with unchanged context, including pagination, read stored snapshots without rescanning. Use `index_skills` to observe later source changes. There is no watcher or background service; the only timer drops the search model after it has been idle ([settings](docs/settings.md#releasing-the-search-model-when-idle)). Default-mode `discover` is annotated as catalog-writing and non-destructive; the other retrieval tools remain read-only.
 
-After failed setup, correct the cause and use `index_skills`, or supply corrected context to `discover`. Unchanged searches do not retry setup or serve the prior catalog. Completed source scans remain stored; a failed source scan preserves that source's previous complete observation. Sources commit independently. Setup errors redact source and configuration details, with one exception: a catalog file written by a newer Capalith is refused with a fixed sentence that holds only two numbers and no path. Do not manually change registrations in an automatically managed catalog.
+The catalog's immediate containing directory must be owned by your effective user or root, with no other-user write permission. Group write is allowed only for your verified user-private primary group: its name matches your account and neither the group nor user database lists another member. Thus 0700/0755 folders and ordinary 0775 project folders under umask 002 with that scheme work; protected administrator-owned read-only catalogs also work. Other shared writable destinations, including sticky shared folders, are refused with the folder name and repair advice. This applies before database/lock access and to read-only opens. First preparation creates missing directories as 0700. The ranking cache uses the same storage rule; refusal gives a visible warning with free results. Symlinks are refused throughout the path; owner/mode checks cover only the immediate directory, so use ancestors you trust. See [catalog directory trust](docs/settings.md#catalog-directory-trust).
+
+After failed setup, correct the cause and use `index_skills`, or supply corrected context to `discover`. Unchanged searches do not retry setup or serve the prior catalog. Completed source scans remain stored; a failed source scan preserves that source's previous complete observation. Sources commit independently. Generic setup errors redact source and configuration details; specific settings, link and directory-trust diagnostics can name the escaped owner-selected path or rejected key. A catalog written by a newer Capalith is refused with a fixed sentence holding only two numbers and no path. Do not manually change registrations in an automatically managed catalog.
 
 If you see `catalog_newer: this catalog was written by a newer Capalith (catalog format N; this version reads up to M). Upgrade Capalith, or point at another catalog.`, a newer Capalith has written this catalog (for example, a client that shares it was upgraded first). Upgrade this one, or select another catalog (another `--db`, another `storage.data_dir`, or a different source list); do not delete or edit the file. The same sentence comes from the first catalog call over MCP and the command line. 0.1.3 cannot say it: its MCP server answers `catalog_setup_failed` (or `database_unavailable` on a `--db` server) with no cause, and its command line prints only `unsupported store schema version: N`.
 
@@ -267,7 +269,7 @@ These optional modes connect and list tools before indexing. Their first `discov
 
 Each connection refreshes this explicit selection at its first catalog call. Git preparation may fetch the configured ref; local preparation needs no network. Restart these connections to pick up later source changes. A failed refresh returns a tool error and leaves the connection available; it never serves the old catalog or automatically retries indexing. Correct the cause and reconnect to try again. `automatic_behavior.source_scan` and `automatic_refresh` report `first_catalog_call_per_connection`. Use `--db` below for manual source lifecycle control.
 
-A generic first-call failure keeps `catalog_setup_failed` and names the safe checks: selected source paths, Git URL/ref, and writable catalog storage outside the sources. It does not echo the underlying exception. Specific settings, link and newer-catalog errors retain their own messages. Normal MCP cancellation waits for the already-running preparation thread and retains its result for the next request; it does not start another index. If a hard task cancellation interrupts that wait, the connection records `catalog_setup_cancelled` and requires reconnecting, so an abandoned thread cannot be followed by another preparation in the same connection. Automatic mode retains its explicit `index_skills` recovery operation.
+A generic first-call failure keeps `catalog_setup_failed` and names the safe checks: selected source paths, Git URL/ref, and writable catalog storage outside the sources. It does not echo the underlying exception. Specific settings, link, directory-trust and newer-catalog errors retain their own messages. Normal MCP cancellation waits for the already-running preparation thread and retains its result for the next request; it does not start another index. If a hard task cancellation interrupts that wait, the connection records `catalog_setup_cancelled` and requires reconnecting, so an abandoned thread cannot be followed by another preparation in the same connection. Automatic mode retains its explicit `index_skills` recovery operation.
 
 ### Count your own usage (off by default)
 
@@ -300,6 +302,8 @@ python3 -m capalith.semantic verify
 The semantic model uses the network only during `python3 -m capalith.semantic provision`; its scans and queries use local files with `local_files_only=True`. An enabled AI ranking transport separately sends explicit search inputs to its provider as described above.
 
 ## Advanced: manage a catalog through the CLI
+
+The example below works in a 0755 project folder, or a 0775 folder when its group is your own verified user-private primary group. For other group-writable folders, use a private catalog subdirectory or, if you own the folder and do not need shared writes, remove group/other write permission with `chmod go-w`. Refusals name the exact folder and safely quote the command; do not change someone else's permissions.
 
 These commands are optional. Use them when you want direct control of database placement, source lifecycle, or scan timing instead of source-selected MCP startup.
 

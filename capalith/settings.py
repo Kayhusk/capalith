@@ -16,13 +16,12 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shlex
 import stat
 import string
 import tomllib
 from typing import Any
 
-from capalith.textsafe import is_safe, visible
+from capalith.textsafe import visible, untrusted_path_message
 
 
 class SettingsError(ValueError):
@@ -109,13 +108,10 @@ def _untrusted(kind: str, path: Path, why: str, fix: str | None) -> SettingsErro
     The path is shown with control characters as code points, the command is shell-quoted, and a path that
     holds control characters is offered no command at all.
     """
-    if fix and not is_safe(path):
-        hint = "The path holds control characters, so no command is offered: rename it, then repeat."
-    elif fix:
-        hint = f"Fix: {fix.format(path=shlex.quote(str(path)))}"
-    else:
-        hint = "Use a plain file or folder that you own, or point CAPALITH_CONFIG at one."
-    return SettingsError(f"settings_untrusted: {kind}: {visible(path)} {why}. {hint}")
+    return SettingsError(untrusted_path_message(
+        "settings_untrusted", kind, path, why, fix,
+        "Use a plain file or folder that you own, or point CAPALITH_CONFIG at one.",
+    ))
 
 
 def load_settings_file(
@@ -123,16 +119,15 @@ def load_settings_file(
 ) -> dict[str, Any]:
     # Reuse the store's descriptor-anchored no-follow traversal. The import is
     # deferred so the store can itself use settings without an import cycle.
-    from capalith.store import Store, StoreError
+    from capalith.store import Store, StoreError, directory_trust_issue
 
     try:
         parent = Store(path)._open_parent()
         try:
-            directory = os.fstat(parent)
-            if directory.st_uid != os.geteuid():
-                raise _untrusted("directory", path.parent, "belongs to another user", None)
-            if directory.st_mode & 0o022:
-                raise _untrusted("directory", path.parent, "can be written by group or others", "chmod go-w {path}")
+            issue = directory_trust_issue(parent)
+            if issue:
+                fix = "chmod go-w {path}" if issue == "can be written by group or others" else None
+                raise _untrusted("directory", path.parent, issue, fix)
             descriptor = os.open(
                 path.name,
                 os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,

@@ -322,5 +322,11 @@ def shape(
     }
     if more is not None:
         answer["more"] = more
+    warning = result.get("ranking", {}).get("warning")
+    if warning:
+        # A storage diagnostic must not disappear with summaries or abstention.
+        # It is outside the optional answer budget, never a truncated repair.
+        answer["warning"] = warning
+        text = f"Warning: {warning}\n{text}"
     answer["_text"] = text
     return answer
