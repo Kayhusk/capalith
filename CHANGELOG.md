@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CLI catalog commands no longer resolve symbolic links in `--db` before Store can refuse them. Linked folders and database files that previously worked, including caller-owned links, now fail with `catalog_link_refused` and advice to pass the real path. Creating catalog folders uses Store's existing no-follow traversal, so it does not write behind a refused link. Plain and relative database paths still work.
+
 - `capalith suggest --json` optionally wraps a nonempty hint with its exact saved suggestion ID and ordered opaque skill version references. Receipts are absent without a task token, when usage logging is off or when generation cannot be saved. Default hint text and silent abstention stay unchanged; shown and opened still require separate host attestations. No new log, event schema, hook or network use is added.
 
 - Free-answer confidence now qualifies name and description terms equally: numeric-only and short terms, configured hidden words and words common across scoped skill descriptions do not confirm a match or appear as shared words in short explanations. A free `good` additionally needs enough useful terms, with configurable defaults; one topic word alone remains unconfirmed. Exact-name queries and accepted AI judgments keep their existing order, and raw retrieval evidence/order are retained. Full results include scoped description frequencies. Upgrade shared settings readers before overriding the new evidence keys. This is a lexical confidence rule, not a task-intent detector.
