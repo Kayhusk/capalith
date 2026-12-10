@@ -371,11 +371,11 @@ def directory_trust_issue(descriptor: int, *, catalog: bool = False) -> str | No
 class StoreDirectoryUntrusted(StoreError):
     """Only this known safe diagnostic may expose a storage directory path."""
 
-    def __init__(self, folder: Path, why: str) -> None:
+    def __init__(self, folder: Path, why: str, *, owned_by_caller: bool = False) -> None:
         super().__init__(untrusted_path_message(
             "catalog_directory_untrusted", "directory", folder, why,
-            "chmod go-w {path}" if why == "can be written by group or others" else None,
-            "Choose a protected folder owned by you or root, or pass --db to a trusted folder.",
+            "chmod go-w {path}" if owned_by_caller and why == "can be written by group or others" else None,
+            "Choose a folder you own or a protected root-owned folder; select a catalog there with --db, or update storage.data_dir or ranking.cache_dir.",
         ))
 
 
@@ -753,7 +753,10 @@ class Store:
             if trusted:
                 issue = directory_trust_issue(descriptor, catalog=True)
                 if issue:
-                    raise StoreDirectoryUntrusted(self.path.parent, issue)
+                    raise StoreDirectoryUntrusted(
+                        self.path.parent, issue,
+                        owned_by_caller=os.fstat(descriptor).st_uid == os.geteuid(),
+                    )
             return descriptor
         except BaseException:
             os.close(descriptor)

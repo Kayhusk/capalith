@@ -214,6 +214,29 @@ class CatalogDirectoryTrustTests(unittest.TestCase):
         with directory_owner(self.folder, 0), private_group(), self.assertRaises(StoreError):
             Store(self.database, read_only=True).list_sources()
 
+    def test_root_owned_writable_folder_advice_never_offers_nonowner_chmod(self):
+        Store(self.database).initialize()
+        self.folder.chmod(0o775)
+        with (
+            directory_owner(self.folder, 0),
+            patch("os.geteuid", return_value=os.geteuid() or 1000),
+            self.assertRaises(StoreError) as raised,
+        ):
+            Store(self.database, read_only=True).list_sources()
+        message = str(raised.exception)
+        self.assertIn(str(self.folder), message)
+        self.assertNotIn("chmod", message)
+        self.assertIn("Choose", message)
+        self.assertIn("root", message)
+
+    def test_caller_owned_writable_folder_advice_keeps_the_quoted_chmod(self):
+        self.folder.chmod(0o702)
+        with self.assertRaises(StoreError) as raised:
+            Store(self.database).initialize()
+        import shlex
+        self.assertIn("chmod go-w " + shlex.quote(str(self.folder)), str(raised.exception))
+        self.assertFalse(self.database.exists())
+
     def test_refusal_names_the_folder_and_quotes_the_fix_without_raw_controls(self):
         for name in ("folder with 'quotes'", "folder\nforged"):
             folder = self.root / name
