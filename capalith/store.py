@@ -540,13 +540,12 @@ _folder_path = (lambda descriptor: str(fs.descriptor_path(descriptor))) if fs.WI
 
 
 def _confirm_folder(folder: str, parent_descriptor: int) -> None:
-    """macOS only: SQLite opened by path, so check that the path still leads to the folder we hold.
+    """SQLite opened by path: check that the path still leads to the folder we hold.
 
-    EXPERIMENTAL AND UNSUPPORTED on macOS. GitHub's macOS arm64 runner (macos-15, CPython 3.11 and 3.12) runs the whole
-    test suite on every change, including tests/test_macos_anchor.py against the real F_GETPATH call, and it passes (run
-    45701144693, commit 7a90e09). That is all it shows: no person has used this on a Mac, and no hostile process has tried to
-    beat it; the tests make their own swaps. The file itself is checked by the checks that follow in _connect (the name inside
-    the held folder must still be the file held).
+    Version 0.2.3 supports macOS arm64 with CPython 3.11 and 3.12; README.md records native CI coverage and limits.
+    Manual installation, a live MCP client connection and resistance to a hostile process racing these checks remain
+    unverified; the tests make their own swaps. The file itself is checked by the checks that follow in _connect (the name
+    inside the held folder must still be the file held).
 
     Linux needs none of this: /proc/self/fd/<n> is the held folder itself, so nothing can be swapped under it.
     Here the guarantee is weaker, and only this much: a PERSISTENT swap (the path still leads elsewhere when
