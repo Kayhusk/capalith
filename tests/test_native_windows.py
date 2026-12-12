@@ -14,6 +14,39 @@ from tests.helpers import make_skill
 
 @unittest.skipUnless(os.name == 'nt', 'native Windows filesystem and ACL semantics')
 class NativeWindowsTests(unittest.TestCase):
+    def test_metadata_inspection_does_not_require_file_data_access(self):
+        import win32security
+        import ntsecuritycon
+        from capalith import _windows
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source'
+            bundle = make_skill(source)
+            unrelated = source / 'unreadable.txt'
+            unrelated.write_bytes(b'synthetic data access fixture')
+            acl = win32security.ACL()
+            acl.AddAccessDeniedAce(win32security.ACL_REVISION,
+                ntsecuritycon.FILE_READ_DATA,
+                win32security.CreateWellKnownSid(win32security.WinWorldSid))
+            for sid in _windows._trusted_sids():
+                acl.AddAccessAllowedAce(win32security.ACL_REVISION, ntsecuritycon.FILE_ALL_ACCESS, sid)
+            descriptor = win32security.SECURITY_DESCRIPTOR()
+            descriptor.SetSecurityDescriptorDacl(1, acl, 0)
+            win32security.SetFileSecurity(str(unrelated), win32security.DACL_SECURITY_INFORMATION, descriptor)
+            with self.assertRaises(PermissionError):
+                unrelated.read_bytes()
+            with self.assertRaises(PermissionError):
+                fs.open(unrelated, os.O_RDONLY)
+            information = fs.stat(unrelated, follow_symlinks=False)
+            self.assertEqual(len(b'synthetic data access fixture'), information.st_size)
+            self.assertFalse(fs.is_link(information))
+            store = Store(root / 'catalog.sqlite3')
+            store.initialize()
+            registered = store.add_local_source(source)
+            scan_local_source(store, registered.id)
+            self.assertEqual(['demo'], [item['bundle_path'] for item in store.list_artifacts()])
+            self.assertEqual(hash_bundle(bundle).digest, store.list_artifacts()[0]['current_digest'])
+
     def test_inherit_only_world_write_is_refused_before_catalog_creation(self):
         import win32con
         import win32security

@@ -42,6 +42,16 @@ def make_git_remote(root: Path) -> tuple[Path, Path]:
 
 
 class IntakeTests(unittest.TestCase):
+    def test_local_source_inspection_permission_error_has_source_context(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            store = Store(root / "catalog.sqlite3")
+            with patch.object(Path, "lstat", side_effect=PermissionError("synthetic denied inspection")):
+                with self.assertRaisesRegex(StoreError, "local source directory"):
+                    store.validate_local_source(source)
+
     def test_discovery_ignores_linked_categories_but_bundles_refuse_links(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

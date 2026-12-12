@@ -84,14 +84,18 @@ def _word(value: object, allowed: frozenset[str] | None = None, fallback: str = 
 
 def _open_folder(directory: Path, *, create: bool) -> int:
     """The folder as a descriptor, opened one part at a time without following a symbolic link (the ranking cache's way).
-    It must be the user's own and closed to group and others."""
+    POSIX permissions must be user-private. On Windows, access grants to
+    SYSTEM and Administrators are trusted."""
     descriptor = Store(directory / LOG_NAME)._open_parent(create=create)
     information = os.fstat(descriptor)
     untrusted = fs.trust_issue(descriptor, private=True) if fs.WINDOWS else (
         information.st_uid != os.getuid() or information.st_mode & 0o077)
     if untrusted:
         os.close(descriptor)
-        raise PermissionError("usage folder is not private to its owner")
+        raise PermissionError(
+            f"usage folder fails Windows ownership or access-control checks: {untrusted}"
+            if fs.WINDOWS else "usage folder is not private to its owner"
+        )
     return descriptor
 
 
