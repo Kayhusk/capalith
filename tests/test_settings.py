@@ -153,7 +153,7 @@ class SettingsTests(unittest.TestCase):
             config.write_text("[search]\ndefault_limit = 1\n")
             set_access(config, 0o600)
             with (
-                patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True),
+                patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config)}), clear=True),
                 patch(
                     "capalith.semantic.embed_documents",
                     side_effect=SemanticUnavailable(),
@@ -196,7 +196,7 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "settings.toml"
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config)}), clear=True):
                 for text in (
                     "[search]\ndefalt_limit = 1",
                     "[search]\ndefault_limit = 0",

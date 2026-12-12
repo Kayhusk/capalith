@@ -14,6 +14,50 @@ from tests.helpers import make_skill
 
 @unittest.skipUnless(os.name == 'nt', 'native Windows filesystem and ACL semantics')
 class NativeWindowsTests(unittest.TestCase):
+    def test_owner_rights_acl_is_trusted_but_an_added_world_write_is_refused(self):
+        import win32con
+        import win32security
+        import ntsecuritycon
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / 'private'
+            folder.mkdir()
+            acl = win32security.ACL()
+            # The same contextual owner entry used by Python's mode-0700 mkdir.
+            acl.AddAccessAllowedAceEx(win32security.ACL_REVISION,
+                win32con.OBJECT_INHERIT_ACE | win32con.CONTAINER_INHERIT_ACE,
+                ntsecuritycon.FILE_ALL_ACCESS,
+                win32security.CreateWellKnownSid(win32security.WinCreatorOwnerRightsSid))
+            def apply():
+                win32security.SetNamedSecurityInfo(str(folder), win32security.SE_FILE_OBJECT,
+                    win32security.DACL_SECURITY_INFORMATION | win32security.PROTECTED_DACL_SECURITY_INFORMATION,
+                    None, None, acl, None)
+            apply()
+            settings = folder / 'settings.toml'
+            settings.write_bytes(b'version = 1\n')
+            self.assertEqual({'version': 1}, load_settings_file(settings))
+            Store(folder / 'catalog.sqlite3').initialize()
+            acl.AddAccessAllowedAce(win32security.ACL_REVISION, ntsecuritycon.FILE_GENERIC_WRITE,
+                win32security.CreateWellKnownSid(win32security.WinWorldSid))
+            apply()
+            with self.assertRaises(SettingsError):
+                load_settings_file(settings)
+            with self.assertRaises(StoreError):
+                Store(folder / 'catalog.sqlite3').list_sources()
+
+    def test_bundle_metadata_accepts_stable_bytes_and_detects_a_real_edit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = make_skill(root / 'skills', resource=b'before')
+            resource = bundle / 'references/data.bin'
+            before = hash_bundle(bundle)
+            resource.write_bytes(b'after!')
+            # Ensure an observable metadata change even on a coarse clock.
+            information = resource.stat()
+            os.utime(resource, ns=(information.st_atime_ns, information.st_mtime_ns + 1_000_000_000))
+            after = hash_bundle(bundle)
+            self.assertNotEqual(before.digest, after.digest)
+            self.assertEqual(after, hash_bundle(bundle))
+
     def test_unicode_paths_sqlite_fts_and_exact_resource_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'space and caf\u00e9'

@@ -140,7 +140,7 @@ class PreparationEdges(unittest.TestCase):
                 self.assertFalse(result.is_error, result)
 
             with database.with_suffix(".lock").open("rb") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
                 async with anyio.create_task_group() as tasks:
                     tasks.start_soon(discover)
                     await anyio.sleep(0)
@@ -156,7 +156,7 @@ class PreparationEdges(unittest.TestCase):
                         self.assertIsNone(report.structured_content["catalog"]["database_path"])
                         self.assertEqual(["preparation_in_progress"], report.structured_content["source_discovery"]["warnings"])
                     finally:
-                        fcntl.flock(lock, fcntl.LOCK_UN)
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             ready = await self.call(handler, "config_show")
             self.assertEqual("ready", ready.structured_content["catalog"]["state"])
         anyio.run(exercise)

@@ -512,7 +512,7 @@ def _verify_bundle_paths(
     opened: list[int] = []
     try:
         source_stat = os.fstat(source_descriptor)
-        source_path_stat = os.lstat(root)
+        source_path_stat = fs.stat(root, follow_symlinks=False)
         _require_directory(root, source_path_stat)
         if _metadata(source_stat) != _metadata(source_path_stat):
             raise BundleEntryError(

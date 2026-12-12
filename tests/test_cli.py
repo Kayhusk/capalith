@@ -186,7 +186,7 @@ class CliTests(unittest.TestCase):
             root = temp / "source"
             bundle = make_skill(root)
             guide = bundle / "references" / "guide.md"
-            guide.write_text("Stored guide.\n", encoding="utf-8")
+            guide.write_bytes(b"Stored guide.\n")
             database = temp / "state" / "capalith.sqlite3"
 
             source = succeed(self, database, "source", "add-local", root)

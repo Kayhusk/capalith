@@ -65,7 +65,7 @@ class RemainingSettingsTests(unittest.TestCase):
                         config = root / "settings.toml"
                         config.write_text("version = 1\n" + template.format(v=value))
                         config.chmod(0o600)
-                        with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config)}), clear=True):
+                        with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                             with self.assertRaises(SettingsError) as raised:
                                 load_settings()
                         self.assertIn(address, str(raised.exception))
@@ -100,7 +100,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config = root / "settings.toml"
             config.write_text("version = 1\n[security]\nallow_call_sources = false\n")
             config.chmod(0o600)
-            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config)}), clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 self.assertEqual({"allow_call_sources": False}, _configuration_report(None)["security"])
             with patch.dict(os.environ, isolated_environment({"HOME": str(root)}), clear=True):
                 self.assertEqual({"allow_call_sources": True}, _configuration_report(None)["security"])
@@ -111,7 +111,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config = root / "settings.toml"
             config.write_text('[storage]\nbusy_timeout_seconds = 0.025\n')
             config.chmod(0o600)
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 store = Store(root / "catalog.sqlite3")
                 store.initialize()
                 connection = store._connect()
@@ -141,7 +141,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config.write_text('[git]\ntimeout_seconds = 12.25\nfetch_timeout_seconds = 45.5\n[semantic]\nenabled = false\n')
             config.chmod(0o600)
             native_run = subprocess.run
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config), "PATH": os.environ["PATH"]}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config), "PATH": os.environ["PATH"]}), clear=True):
                 store = Store(root/"catalog.sqlite3")
                 store.initialize()
                 source = store.add_git_source(remote.as_uri(), "refs/heads/main")
@@ -197,7 +197,7 @@ class RemainingSettingsTests(unittest.TestCase):
         from capalith._ranking_errors import RankingUnavailable
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "settings.toml"
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 config.write_text('[ranking]\nendpoint = "https://gateway.example.invalid/v1/systemone"\n')
                 config.chmod(0o600)
                 self.assertEqual("https://gateway.example.invalid/v1/systemone", load_policy()["typesafe"]["endpoint"])
@@ -212,7 +212,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config = root / "settings.toml"
             config.write_text('[ranking]\napi_key = "do-not-print-this-value"\n')
             config.chmod(0o600)
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 with self.assertRaises(SettingsError) as result:
                     load_settings()
                 self.assertNotIn("do-not-print", str(result.exception))

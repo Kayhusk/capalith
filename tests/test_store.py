@@ -264,7 +264,7 @@ class StoreTests(unittest.TestCase):
 
             accepted = (
                 ("https://example.com/org/repo.git", "refs/heads/main"),
-                (f"file://{temp}/repo.git", "refs/tags/v1.0"),
+                ((temp / "repo.git").as_uri(), "refs/tags/v1.0"),
             )
             with patch("socket.create_connection") as network_request:
                 sources = [store.add_git_source(*values) for values in accepted]

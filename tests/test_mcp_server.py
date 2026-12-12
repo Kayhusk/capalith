@@ -157,7 +157,7 @@ class MCPServerTests(unittest.TestCase):
             skill = bundle / "SKILL.md"
             skill.write_text(skill.read_text() + "Stored revision.\n", encoding="utf-8")
             scan_local_source(store, source.id)
-            expected_text = skill.read_text()
+            expected_text = skill.read_bytes().decode("utf-8")
             digest = hash_bundle(bundle).digest
             arguments = {"artifact_id": artifact_id(source.id, bundle.name), "content_digest": digest}
             skill.write_text("Unscanned change.\n", encoding="utf-8")

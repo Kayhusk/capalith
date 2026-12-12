@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import errno
 import os
+import stat as stat_module
+import uuid
 from pathlib import Path
 
 import msvcrt
@@ -146,7 +148,17 @@ def mkdir(path, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
 def stat(path, *, dir_fd: int | None = None, follow_symlinks: bool = True):
     if isinstance(path, int):
         return os.fstat(path)
-    return os.stat(_path(path, dir_fd), follow_symlinks=follow_symlinks)
+    target = _path(path, dir_fd)
+    information = os.stat(target, follow_symlinks=follow_symlinks)
+    if information.st_file_attributes & win32con.FILE_ATTRIBUTE_REPARSE_POINT:
+        return information
+    # CPython 3.12 path stat reports birth time as ctime, while fstat reports
+    # change time. Use the same handle API on both sides of identity checks.
+    descriptor = open(target, os.O_RDONLY | (O_DIRECTORY if stat_module.S_ISDIR(information.st_mode) else 0))
+    try:
+        return os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def listdir(path):
@@ -184,6 +196,9 @@ def trust_issue(descriptor: int, *, catalog: bool = False, private: bool = False
     owners = trusted if catalog else (trusted[0], _owner_sid())
     if security.GetSecurityDescriptorOwner() not in owners:
         return "belongs to another user"
+    # Python's private directory ACL grants OW (the already checked owner),
+    # rather than spelling that account's SID in each inheritable ACE.
+    trusted += (win32security.CreateWellKnownSid(win32security.WinCreatorOwnerRightsSid),)
     acl = security.GetSecurityDescriptorDacl()
     if acl is None:
         return "has no access-control restrictions"
@@ -220,7 +235,9 @@ def flock(descriptor: int, operation: int) -> None:
 
 def process_job(process):
     """Attach our child before sending its request; closing kills descendants."""
-    job = win32job.CreateJobObject(None, None)
+    # This binding requires a Unicode name. A unique name gives each request
+    # its own job and avoids attaching to another request's process tree.
+    job = win32job.CreateJobObject(None, 'capalith-' + uuid.uuid4().hex)
     try:
         limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
         limits['BasicLimitInformation']['LimitFlags'] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

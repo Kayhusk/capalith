@@ -82,7 +82,7 @@ class OnboardingTests(unittest.TestCase):
 
             async def exercise() -> None:
                 with database.with_suffix(".lock").open("rb") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
                     try:
                         parameters = StdioServerParameters(
                             command=sys.executable,
@@ -100,7 +100,7 @@ class OnboardingTests(unittest.TestCase):
                                 )
                                 self.assertEqual(before, database.read_bytes())
                     finally:
-                        fcntl.flock(lock, fcntl.LOCK_UN)
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
             anyio.run(exercise)
 

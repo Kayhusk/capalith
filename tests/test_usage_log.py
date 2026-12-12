@@ -10,6 +10,7 @@ from tests.helpers import isolated_environment, set_access
 import contextlib
 import json
 import os
+import platform
 import re
 import stat
 import subprocess
@@ -205,7 +206,7 @@ class UsageLogTests(unittest.TestCase):
             work.discover(QUERY, "invoice")
             self.assertEqual(2, len(work.lines()))
             forbidden = [*QUERY.split(), QUERY, SECRET_SKILL_TEXT, "invoice-helper", "zebra-care", directory,
-                         str(PROJECT_ROOT), os.path.expanduser("~"), os.environ.get("USER", "\0"), os.uname().nodename,
+                    str(PROJECT_ROOT), os.path.expanduser("~"), os.environ.get("USER", "\0"), platform.node(),
                          "Helps with", "SKILL.md"]
             files = [path for path in work.folder.rglob("*") if path.is_file()]
             self.assertTrue(files)
