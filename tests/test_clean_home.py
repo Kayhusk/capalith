@@ -185,7 +185,7 @@ class CleanHomeTests(unittest.TestCase):
         forbidden = ("aeth"+"er","kyd"+"ek","open"+"rig","orch"+"-lead","/"+"home"+"/")
         paths = [PROJECT_ROOT/"README.md", *list((PROJECT_ROOT/"capalith").rglob("*.py")), *list((PROJECT_ROOT/"capalith").rglob("*.json")), *list((PROJECT_ROOT/"docs").rglob("*.md")), *list((PROJECT_ROOT/"tests").rglob("*.py"))]
         for path in paths:
-            text = path.read_text().casefold()
+            text = path.read_text(encoding="utf-8").casefold()
             for term in forbidden:
                 self.assertFalse(term in text,str(path.relative_to(PROJECT_ROOT)) + " contains an operator-specific marker")
 
