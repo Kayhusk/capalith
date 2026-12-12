@@ -1,6 +1,6 @@
 # Contributing to Capalith
 
-Thanks for looking. Capalith is a young project (alpha, Linux x86_64 with Python 3.11 is the one supported platform), so the most useful things you can send are clear bug reports, small fixes and test cases.
+Thanks for looking. Capalith is a young project, so the most useful things you can send are clear bug reports, small fixes and test cases. Version 0.2.3 is alpha software supporting native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. See the [platform coverage and limits](README.md#connect-and-use).
 
 ## Before you start
 
@@ -10,7 +10,7 @@ Thanks for looking. Capalith is a young project (alpha, Linux x86_64 with Python
 
 ## Set up
 
-You need Python 3.11 and SQLite with FTS5. From a clone of the repository:
+You need Python 3.11 or 3.12 and SQLite with FTS5. The example below is for Linux with Python 3.11, from a clone of the repository. For another supported platform or Python version, use the corresponding pinned requirement file named in [CI](.github/workflows/ci.yml) and your platform's virtual-environment activation command.
 
 ```bash
 python3.11 -m venv .venv
@@ -18,19 +18,19 @@ python3.11 -m venv .venv
 python -m pip install --require-hashes -r requirements.txt
 ```
 
-`requirements.txt` pins every dependency by hash and is the file CI installs from, so use it when you work on the code.
+The requirement files pin every dependency by hash. `requirements.txt` is the Linux Python 3.11 file; use the file for your platform and interpreter when you work on the code.
 
 The search model is only needed to try the program by hand, not to run the tests: `python -m capalith.semantic provision` downloads it once (see the README).
 
 ## Run the tests
 
-This is the exact command CI runs, and a pull request needs it to pass:
+Run the suite with warnings treated as errors, as CI does on each native platform:
 
 ```bash
-PYTHONWARNINGS=error python -m unittest discover -s tests -v
+python -W error -m unittest discover -s tests -v
 ```
 
-`PYTHONWARNINGS=error` turns every warning into a failure, so a new warning is a test failure.
+`-W error` turns every warning into a failure, so a new warning is a test failure.
 
 ## What a change needs
 
@@ -49,7 +49,7 @@ For an exact development wheel, use the declared build backend and native fixed 
 
 ## What won't be accepted yet
 
-- **Support claims for another platform.** The macOS arm64 jobs (Python 3.11 and 3.12) run on every change and show red when they fail. Linux with Python 3.12 and 3.13, and WSL2, also run so the results can be read. Only Linux x86_64 with Python 3.11 is listed as supported. Fixes that move a platform toward supported are welcome; changing the README's "supported" line is the maintainers' step.
+- **Support claims beyond the documented platforms.** Native Windows x86_64, macOS arm64 and Linux x86_64 with Python 3.11 and 3.12 are supported. CI runs the platform-appropriate full suite, pinned dependency installation and default-model download and embedding for each combination; failures fail the workflow. Linux Python 3.13 and WSL2 remain experimental. The [README](README.md#connect-and-use) names the coverage and unverified limits. Fixes that extend platform coverage are welcome; changing support claims is the maintainers' step.
 - **New network use.** Indexing and search of local folders run locally. The network is used only where the README says: the one-time model download (`capalith-model provision`), fetching a configured Git branch or tag for a Git source, and the optional AI ranking, which is off unless the user turns it on. A change that adds another use needs an issue first and is unlikely to be accepted.
 - **Changes that make Capalith install, activate or edit a host's skills.** Capalith finds and ranks skills and says where to read them; the host keeps control of loading. It reads the settings file and never writes it.
 
