@@ -40,6 +40,7 @@ class Recorder:
         return self._real(target, *args, **kwargs)
 
 
+@unittest.skipIf(sys.platform == 'win32', 'POSIX directory anchors; native Windows handle tests cover its route')
 class MacOSAnchorTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux only: macOS has no /proc/self/fd route; it opens by the folder's path")
     def test_linux_keeps_the_proc_path_byte_for_byte(self):

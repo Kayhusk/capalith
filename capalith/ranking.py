@@ -18,6 +18,8 @@ import stat
 import subprocess
 import sys
 import time
+import queue
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -265,11 +267,78 @@ def _worker(payload: dict[str, Any]) -> dict[str, Any]:
             "scores": {n: wide_scores[n] for n in order}, "none_probability": none}
 
 
+def _windows_exchange(command, payload, environment, deadline, limit):
+    """Bound Windows pipes with blocking I/O threads and one owned process job.
+
+    Our worker reads its request before running a transport. Assign it to the
+    job before sending that request so nested work shares the same lifetime.
+    Closing the job releases blocked I/O before both threads are joined.
+    """
+    from capalith._windows import process_job
+    events = queue.Queue(maxsize=1)
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, cwd=Path(__file__).anchor,
+                          env=environment, bufsize=0) as child:
+        job = None
+        threads = []
+        try:
+            job = process_job(child)
+
+            def send():
+                try:
+                    remaining = memoryview(payload)
+                    while remaining:
+                        written = child.stdin.write(remaining[:65536])
+                        if not written:
+                            break
+                        remaining = remaining[written:]
+                except (BrokenPipeError, OSError):
+                    pass
+                finally:
+                    child.stdin.close()
+
+            def receive():
+                output = bytearray()
+                try:
+                    while len(output) <= limit:
+                        data = child.stdout.read(min(65536, limit-len(output)+1))
+                        if not data:
+                            events.put((False, bytes(output)))
+                            return
+                        output.extend(data)
+                    events.put((True, None))
+                except OSError:
+                    events.put((True, None))
+
+            threads = [threading.Thread(target=send), threading.Thread(target=receive)]
+            for thread in threads:
+                thread.start()
+            try:
+                exceeded, output = events.get(timeout=max(0, deadline-time.monotonic()))
+            except queue.Empty:
+                raise subprocess.TimeoutExpired(command, 0) from None
+            if exceeded:
+                raise RankingOutputLimit("provider_error")
+            code = child.wait(timeout=max(0, deadline-time.monotonic()))
+            return subprocess.CompletedProcess(command, code, output)
+        finally:
+            if job is not None:
+                job.Close()
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+            for thread in threads:
+                thread.join()
+            child.stdout.close()
+
+
 def _exchange(
     command: list[str], payload: bytes, environment: dict[str, str], deadline: float, limit: int,
     *, kill_group: bool = False,
 ) -> subprocess.CompletedProcess:
     """Bound output while sending input; neither pipe can block the deadline."""
+    if os.name == "nt":
+        return _windows_exchange(command, payload, environment, deadline, limit)
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, cwd="/", env=environment, bufsize=0,
                           start_new_session=kill_group) as child:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 import os
 from pathlib import Path
 import tempfile
@@ -29,14 +31,14 @@ class RemainingSettingsTests(unittest.TestCase):
             make_skill(root / "extra", "configured-extra")
             config = root / "settings.toml"
             config.write_text(
-                f'[sources]\nextra = ["{root / "extra"}"]\n'
-                f'[sources.hosts.claude]\nhome_default = "{custom}"\n'
+                f'[sources]\nextra = ["{(root / "extra").as_posix()}"]\n'
+                f'[sources.hosts.claude]\nhome_default = "{custom.as_posix()}"\n'
                 'user_dirs = ["library"]\nproject_dirs = []\n'
-                f'[storage]\ndata_dir = "{root / "catalogs"}"\n'
+                f'[storage]\ndata_dir = "{(root / "catalogs").as_posix()}"\n'
                 '[semantic]\nenabled = false\n'
             )
             config.chmod(0o600)
-            with patch.dict(os.environ, {"HOME": str(home), "CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(home), "CAPALITH_CONFIG": str(config)}), clear=True):
                 report = discover_sources(workspace)
                 roots = [Path(source["path"]) for source in report["sources"]]
                 self.assertEqual([custom / "library", root / "extra"], roots)
@@ -63,15 +65,15 @@ class RemainingSettingsTests(unittest.TestCase):
                         config = root / "settings.toml"
                         config.write_text("version = 1\n" + template.format(v=value))
                         config.chmod(0o600)
-                        with patch.dict(os.environ, {"HOME": str(root), "CAPALITH_CONFIG": str(config)}, clear=True):
+                        with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                             with self.assertRaises(SettingsError) as raised:
                                 load_settings()
                         self.assertIn(address, str(raised.exception))
                         self.assertNotIn("no-such-user-capalith/x", str(raised.exception))
                 good = root / "settings.toml"
-                good.write_text("version = 1\n" + template.format(v=root / "ok" / "folder"))
+                good.write_text("version = 1\n" + template.format(v=(root / "ok" / "folder").as_posix()))
                 good.chmod(0o600)
-                with patch.dict(os.environ, {"HOME": str(root), "CAPALITH_CONFIG": str(good)}, clear=True):
+                with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(good)}), clear=True):
                     load_settings()
 
     def test_the_ranking_pointer_file_cache_folder_follows_the_same_rule(self):
@@ -82,7 +84,7 @@ class RemainingSettingsTests(unittest.TestCase):
             pointer = root / "ranking.json"
             pointer.write_text(json.dumps({"transport": "pkg.mod:fn", "cache_dir": str(root / "a" / ".." / "b")}))
             pointer.chmod(0o600)
-            environment = {"HOME": str(root), "CAPALITH_RANKING_CONFIG": str(pointer)}
+            environment = isolated_environment({"HOME": str(root), "CAPALITH_RANKING_CONFIG": str(pointer)})
             with patch.dict(os.environ, environment, clear=True), self.assertRaises(ranking.RankingUnavailable) as raised:
                 ranking.settings()
             self.assertEqual("configuration_error", str(raised.exception))
@@ -98,9 +100,9 @@ class RemainingSettingsTests(unittest.TestCase):
             config = root / "settings.toml"
             config.write_text("version = 1\n[security]\nallow_call_sources = false\n")
             config.chmod(0o600)
-            with patch.dict(os.environ, {"HOME": str(root), "CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 self.assertEqual({"allow_call_sources": False}, _configuration_report(None)["security"])
-            with patch.dict(os.environ, {"HOME": str(root)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root)}), clear=True):
                 self.assertEqual({"allow_call_sources": True}, _configuration_report(None)["security"])
 
     def test_busy_timeout_applies_to_new_connections(self):
@@ -109,7 +111,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config = root / "settings.toml"
             config.write_text('[storage]\nbusy_timeout_seconds = 0.025\n')
             config.chmod(0o600)
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 store = Store(root / "catalog.sqlite3")
                 store.initialize()
                 connection = store._connect()
@@ -139,7 +141,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config.write_text('[git]\ntimeout_seconds = 12.25\nfetch_timeout_seconds = 45.5\n[semantic]\nenabled = false\n')
             config.chmod(0o600)
             native_run = subprocess.run
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config), "PATH": os.environ["PATH"]}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config), "PATH": os.environ["PATH"]}), clear=True):
                 store = Store(root/"catalog.sqlite3")
                 store.initialize()
                 source = store.add_git_source(remote.as_uri(), "refs/heads/main")
@@ -156,7 +158,7 @@ class RemainingSettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             make_skill(root/"skills", "migration-marker")
-            with patch.dict(os.environ, {"HOME":str(root),"XDG_CONFIG_HOME":str(root/"config")}, clear=True), \
+            with patch.dict(os.environ, isolated_environment({"HOME":str(root),"XDG_CONFIG_HOME":str(root/"config")}), clear=True), \
                  patch("capalith.semantic.embed_documents", side_effect=lambda texts:tuple(vector for _ in texts)), \
                  patch("capalith.store._semantic_query_vector", return_value=vector):
                 store = Store(root/"catalog.sqlite3")
@@ -195,7 +197,7 @@ class RemainingSettingsTests(unittest.TestCase):
         from capalith._ranking_errors import RankingUnavailable
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "settings.toml"
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 config.write_text('[ranking]\nendpoint = "https://gateway.example.invalid/v1/systemone"\n')
                 config.chmod(0o600)
                 self.assertEqual("https://gateway.example.invalid/v1/systemone", load_policy()["typesafe"]["endpoint"])
@@ -210,7 +212,7 @@ class RemainingSettingsTests(unittest.TestCase):
             config = root / "settings.toml"
             config.write_text('[ranking]\napi_key = "do-not-print-this-value"\n')
             config.chmod(0o600)
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(config.parent), "CAPALITH_CONFIG": str(config)}), clear=True):
                 with self.assertRaises(SettingsError) as result:
                     load_settings()
                 self.assertNotIn("do-not-print", str(result.exception))

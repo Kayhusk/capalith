@@ -1,8 +1,10 @@
 """Observable readiness and single-preparation behavior under the SDK's cancellation scopes."""
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 import asyncio
-import fcntl
+from capalith import filesystem as fcntl
 import os
 from pathlib import Path
 import tempfile
@@ -28,9 +30,9 @@ class PreparationEdges(unittest.TestCase):
         config = self.root / "settings.toml"
         config.write_text("[semantic]\nenabled=false\n")
         config.chmod(0o600)
-        self.environment = patch.dict(os.environ, {"PATH": os.environ["PATH"], "HOME": str(self.root),
+        self.environment = patch.dict(os.environ, isolated_environment({"PATH": os.environ["PATH"], "HOME": str(self.root),
             "XDG_DATA_HOME": str(self.root / "data"), "XDG_CONFIG_HOME": str(self.root / "config"),
-            "XDG_CACHE_HOME": str(self.root / "cache"), "CAPALITH_CONFIG": str(config)}, clear=True)
+            "XDG_CACHE_HOME": str(self.root / "cache"), "CAPALITH_CONFIG": str(config)}), clear=True)
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -138,7 +140,7 @@ class PreparationEdges(unittest.TestCase):
                 self.assertFalse(result.is_error, result)
 
             with database.with_suffix(".lock").open("rb") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
                 async with anyio.create_task_group() as tasks:
                     tasks.start_soon(discover)
                     await anyio.sleep(0)
@@ -154,7 +156,7 @@ class PreparationEdges(unittest.TestCase):
                         self.assertIsNone(report.structured_content["catalog"]["database_path"])
                         self.assertEqual(["preparation_in_progress"], report.structured_content["source_discovery"]["warnings"])
                     finally:
-                        fcntl.flock(lock, fcntl.LOCK_UN)
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             ready = await self.call(handler, "config_show")
             self.assertEqual("ready", ready.structured_content["catalog"]["state"])
         anyio.run(exercise)

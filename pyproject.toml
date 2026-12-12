@@ -17,9 +17,12 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
     "PyYAML==6.0.3",
@@ -31,6 +34,7 @@ dependencies = [
     "fastembed==0.8.0",
     "numpy==2.4.6",
     "huggingface-hub==1.29.0",
+    "pywin32==312; sys_platform == 'win32'",
 ]
 
 [project.urls]

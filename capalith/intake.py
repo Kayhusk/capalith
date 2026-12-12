@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from capalith import filesystem as fs
 import re
 import stat
 import subprocess
@@ -64,9 +65,10 @@ def _observe_bundle(
     root: Path,
     descriptor: int,
     root_metadata: _Metadata,
+    *, executable_paths: frozenset[str] | None = None,
 ) -> ArtifactObservation:
     bundle = root if bundle_path == "." else root / bundle_path
-    manifest = _hash_bundle_descriptor(bundle, descriptor, root_metadata)
+    manifest = _hash_bundle_descriptor(bundle, descriptor, root_metadata, executable_paths=executable_paths)
     return ArtifactObservation(
         artifact_id(source_id, bundle_path),
         bundle_path,
@@ -139,6 +141,15 @@ def _stage_git_source(
             "GIT_TEMPLATE_DIR": str(git_template),
             "GIT_PROTOCOL_FROM_USER": "0",
         }
+        environment['GIT_CONFIG_GLOBAL'] = os.devnull
+        environment['GIT_CONFIG_SYSTEM'] = os.devnull
+        if fs.WINDOWS:
+            # Windows process creation and system DLL loading require these;
+            # credentials and the invoking user's Git configuration stay out.
+            for key in ('SYSTEMROOT', 'WINDIR'):
+                if key in os.environ:
+                    environment[key] = os.environ[key]
+            environment.update(TEMP=str(process_temp), TMP=str(process_temp), USERPROFILE=str(home))
         _run_git(
             ["check-ref-format", requested_ref],
             environment,
@@ -275,10 +286,10 @@ def _stage_git_source(
         materialized = staging / "materialized"
         materialized_descriptors: list[int] = []
         try:
-            staging_descriptor = os.open(staging, _DIRECTORY_OPEN_FLAGS)
+            staging_descriptor = fs.open(staging, _DIRECTORY_OPEN_FLAGS)
             materialized_descriptors.append(staging_descriptor)
-            os.mkdir("materialized", 0o700, dir_fd=staging_descriptor)
-            materialized_descriptor = os.open(
+            fs.mkdir("materialized", 0o700, dir_fd=staging_descriptor)
+            materialized_descriptor = fs.open(
                 "materialized", _DIRECTORY_OPEN_FLAGS, dir_fd=staging_descriptor
             )
             materialized_descriptors.append(materialized_descriptor)
@@ -298,8 +309,8 @@ def _stage_git_source(
                     if key in directories:
                         continue
                     parent_descriptor = directories[key[:-1]]
-                    os.mkdir(part, 0o700, dir_fd=parent_descriptor)
-                    directory_descriptor = os.open(
+                    fs.mkdir(part, 0o700, dir_fd=parent_descriptor)
+                    directory_descriptor = fs.open(
                         part,
                         _DIRECTORY_OPEN_FLAGS,
                         dir_fd=parent_descriptor,
@@ -310,13 +321,13 @@ def _stage_git_source(
                     directories[key] = directory_descriptor
 
                 parent_descriptor = directories[parent_parts]
-                file_descriptor = os.open(
+                file_descriptor = fs.open(
                     path_parts[-1],
-                    os.O_WRONLY
-                    | os.O_CREAT
-                    | os.O_EXCL
-                    | os.O_NOFOLLOW
-                    | os.O_CLOEXEC,
+                    fs.O_WRONLY
+                    | fs.O_CREAT
+                    | fs.O_EXCL
+                    | fs.O_NOFOLLOW
+                    | fs.O_CLOEXEC,
                     0o600,
                     dir_fd=parent_descriptor,
                 )
@@ -336,7 +347,7 @@ def _stage_git_source(
                         "could not read fetched Git file",
                         stdout_descriptor=file_descriptor,
                     )
-                    os.fchmod(
+                    fs.fchmod(
                         file_descriptor, 0o755 if mode == b"100755" else 0o644
                     )
                 finally:
@@ -365,8 +376,14 @@ def _stage_git_source(
                     root,
                     descriptor,
                     root_metadata,
+                    executable_paths=frozenset(
+                        '/'.join(parts[len(prefix):])
+                        for mode, _object, parts in tree_records
+                        if mode == b'100755' and parts[:len(prefix)] == prefix
+                    ),
                 )
                 for bundle_path, descriptor, root_metadata in bundles
+                for prefix in [() if bundle_path == '.' else tuple(bundle_path.split('/'))]
             )
             _verify_bundle_paths(root, descriptors[0], bundles)
         finally:
@@ -394,8 +411,8 @@ def _discover(source_root: Path) -> _Discovery:
     descriptors: list[int] = []
     try:
         supplied_stat = os.lstat(supplied)
-        if stat.S_ISLNK(supplied_stat.st_mode):
-            raise BundleEntryError(f"local source directory cannot be a symlink: {supplied}")
+        if fs.is_link(supplied_stat):
+            raise BundleEntryError(f"local source directory cannot be a symlink or reparse point: {supplied}")
         if not stat.S_ISDIR(supplied_stat.st_mode):
             raise BundleEntryError(
                 f"local source directory must be an existing directory: {supplied}"
@@ -403,7 +420,7 @@ def _discover(source_root: Path) -> _Discovery:
 
         root = supplied.resolve(strict=True)
         _encoded(os.fspath(root), root)
-        root_descriptor = os.open(root, _DIRECTORY_OPEN_FLAGS)
+        root_descriptor = fs.open(root, _DIRECTORY_OPEN_FLAGS)
         descriptors.append(root_descriptor)
         root_stat = os.fstat(root_descriptor)
         _require_directory(root, root_stat)
@@ -420,7 +437,7 @@ def _discover(source_root: Path) -> _Discovery:
                 f"local source directory changed while being discovered: {supplied}"
             )
         root_metadata = _metadata(root_stat)
-        root_path_stat = os.stat(root, follow_symlinks=False)
+        root_path_stat = fs.stat(root, follow_symlinks=False)
         _require_directory(root, root_path_stat)
         if root_metadata != _metadata(root_path_stat):
             raise BundleEntryError(
@@ -439,11 +456,11 @@ def _discover(source_root: Path) -> _Discovery:
                 bundles.append((relative, descriptor, initial_metadata))
             else:
                 for name, _encoded_name, entry_stat in entries:
-                    if name.startswith(".") or not stat.S_ISDIR(entry_stat.st_mode):
+                    if name.startswith(".") or fs.is_link(entry_stat) or not stat.S_ISDIR(entry_stat.st_mode):
                         continue
                     child = name if relative == "." else f"{relative}/{name}"
                     _encoded(child, root / child)
-                    child_descriptor = os.open(
+                    child_descriptor = fs.open(
                         name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor
                     )
                     descriptors.append(child_descriptor)
@@ -495,7 +512,7 @@ def _verify_bundle_paths(
     opened: list[int] = []
     try:
         source_stat = os.fstat(source_descriptor)
-        source_path_stat = os.lstat(root)
+        source_path_stat = fs.stat(root, follow_symlinks=False)
         _require_directory(root, source_path_stat)
         if _metadata(source_stat) != _metadata(source_path_stat):
             raise BundleEntryError(
@@ -506,7 +523,7 @@ def _verify_bundle_paths(
             descriptor = source_descriptor
             try:
                 for part in () if relative == "." else relative.split("/"):
-                    descriptor = os.open(
+                    descriptor = fs.open(
                         part,
                         _DIRECTORY_OPEN_FLAGS,
                         dir_fd=descriptor,

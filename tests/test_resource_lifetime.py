@@ -7,6 +7,7 @@ from unittest.mock import patch
 from tests.helpers import open_descriptors
 
 
+@unittest.skipIf(os.name == 'nt', 'POSIX descriptor GC regression; native Windows cleanup contract is separate')
 class ResourceLifetimeTests(unittest.TestCase):
     def test_completed_catalog_check_cannot_close_descriptors_during_next_setup(self):
         from tests.test_catalog import CatalogTests

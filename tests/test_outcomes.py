@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 import concurrent.futures
 from datetime import datetime, timedelta, timezone
-import fcntl
+from capalith import filesystem as fcntl
 import hashlib
 import json
 import os
@@ -30,9 +32,9 @@ class OutcomeTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.config = self.root / "settings.toml"
         self.configure(True)
-        self.environment = {"PATH": os.environ["PATH"], "HOME": str(self.root),
+        self.environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(self.root),
                             "CAPALITH_CONFIG": str(self.config), "XDG_DATA_HOME": str(self.root / "data"),
-                            "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_CACHE_HOME": str(self.root / "cache")}
+                            "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_CACHE_HOME": str(self.root / "cache")})
         make_skill(self.root / "skills", "outcome-fixture")
         self.database = self.root / "catalog.sqlite3"
         store = Store(self.database)

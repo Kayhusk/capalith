@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from capalith.identity import artifact_id, hash_bundle
-from capalith.intake import ScanResult, scan_git_source, scan_local_source
+from capalith.identity import BundleEntryError, artifact_id, hash_bundle
+from capalith.intake import ScanResult, discover_bundle_roots, scan_git_source, scan_local_source
 from capalith.store import GitRevision, Store, StoreError
 from tests.helpers import current_artifact, make_skill
 
@@ -42,6 +42,55 @@ def make_git_remote(root: Path) -> tuple[Path, Path]:
 
 
 class IntakeTests(unittest.TestCase):
+    def test_discovery_ignores_linked_categories_but_bundles_refuse_links(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            bundle = make_skill(source / "category", "selected")
+            outside = root / "outside"
+            foreign = make_skill(outside, "foreign")
+            before = hash_bundle(foreign)
+
+            def link_to_outside(link: Path) -> None:
+                if os.name == "nt":
+                    subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                else:
+                    link.symlink_to(outside, target_is_directory=True)
+
+            link_to_outside(source / "unrelated-category")
+            self.assertEqual((bundle,), discover_bundle_roots(source))
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            registered = store.add_local_source(source)
+            self.assertEqual(ScanResult(registered.id, 1, 0), scan_local_source(store, registered.id))
+            self.assertEqual(["category/selected"], [item["bundle_path"] for item in store.list_artifacts()])
+            link_to_outside(bundle / "linked-resource")
+            with self.assertRaises(BundleEntryError):
+                hash_bundle(bundle)
+            self.assertEqual(before, hash_bundle(foreign))
+
+    def test_source_root_links_are_refused_before_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "real"
+            bundle = make_skill(target)
+            before = hash_bundle(bundle)
+            link = root / "linked-source"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            else:
+                link.symlink_to(target, target_is_directory=True)
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            with self.assertRaises(StoreError):
+                store.add_local_source(link)
+            self.assertEqual([], store.list_sources())
+            with self.assertRaises(BundleEntryError):
+                discover_bundle_roots(link)
+            self.assertEqual(before, hash_bundle(bundle))
+
     def test_git_scan_preserves_committed_bytes_modes_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
@@ -63,6 +112,9 @@ class IntakeTests(unittest.TestCase):
             binary_bytes = b"\x00\xffraw\r\nblob\x80\x00"
             (bundle / "references" / "data.bin").write_bytes(binary_bytes)
             git("-C", work, "add", bundle_path)
+            # The committed Git mode is authoritative on Windows too, where
+            # chmod does not set an executable bit in the working tree.
+            git("-C", work, "update-index", "--chmod=+x", str(executable.relative_to(work).as_posix()))
             git("-C", work, "commit", "-m", "add raw blob skill")
             commit = git("-C", work, "rev-parse", "HEAD").stdout.strip().decode()
             git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import grp
 import os
 from pathlib import Path
-import pwd
+if os.name != 'nt':
+    import grp
+    import pwd
 import stat
 import tempfile
 import unittest
@@ -67,6 +68,7 @@ def foreign_directory(folder: Path):
         yield
 
 
+@unittest.skipIf(os.name == 'nt', 'POSIX uid/gid and chmod policy; native Windows ACL cases in test_native_windows')
 class CatalogDirectoryTrustTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

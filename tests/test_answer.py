@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 import copy
 import json
 import os
@@ -345,7 +347,7 @@ class ControlCharacterTests(unittest.TestCase):
     def test_a_newline_in_a_path_cannot_add_answer_lines_and_the_record_keeps_the_raw_value(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            bundle = "my skill ü\nexact: injected"
+            bundle = "my skill ü‮exact injected" if os.name == "nt" else "my skill ü\nexact: injected"
             (root / bundle).mkdir()
             (root / bundle / "SKILL.md").write_text("x")
             plain = candidate("plain-skill", similarity=0.8)
@@ -421,8 +423,8 @@ class GitSourceTests(unittest.TestCase):
             (repository / "ledger-skill").mkdir(parents=True)
             (repository / "ledger-skill/SKILL.md").write_text(
                 "---\nname: ledger-skill\ndescription: Rotate the quarterly zebra ledger.\n---\n# Instructions\nRotate the ledger.\n")
-            environment = {"PATH": os.environ["PATH"], "HOME": str(root), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-                           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+            environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"})
             for command in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "first"]):
                 subprocess.run(["git", *command], cwd=repository, env=environment, check=True, capture_output=True)
             database = Store(root / "catalog.sqlite3")
@@ -453,8 +455,8 @@ class AnswerThroughMcpTests(unittest.TestCase):
             skill(sources, "pdf-form-filler", "Fill in and flatten PDF forms. For merging pdf files use pdf-merger.")
             skill(sources, "pdf-merger", "Merge several PDF files into one document.")
             skill(sources, "spreadsheet-pivot", "Build pivot tables from spreadsheet data.")
-            environment = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
-                           "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache")}
+            environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
+                           "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache")})
             config = root / "config/capalith/settings.toml"
 
             async def exercise():
@@ -515,8 +517,8 @@ class AnswerThroughMcpTests(unittest.TestCase):
             sources = root / "home/.claude/skills"
             for index in range(6):
                 skill(sources, f"pdf-tool-{index}", f"Handle pdf documents, variant {index}.")
-            environment = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
-                           "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache")}
+            environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
+                           "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache")})
             config = root / "config/capalith/settings.toml"
 
             async def exercise():

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment, set_access
+
 import os
 from pathlib import Path
 import subprocess
@@ -10,18 +12,19 @@ from unittest.mock import patch
 
 
 class SettingsTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO; Windows plain-file checks use native handles')
     def test_fifo_settings_are_refused_without_waiting_for_a_writer(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "config/capalith/settings.toml"
             config.parent.mkdir(parents=True, mode=0o700)
             os.mkfifo(config, 0o600)
-            environment = {
+            environment = isolated_environment({
                 "PATH": os.environ["PATH"],
                 "HOME": str(root),
                 "XDG_CONFIG_HOME": str(root / "config"),
                 "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
-            }
+            })
             result = subprocess.run(
                 [
                     sys.executable,
@@ -54,7 +57,7 @@ class SettingsTests(unittest.TestCase):
                 config = parent / "capalith/settings.toml"
                 config.parent.mkdir(parents=True, mode=0o700)
                 config.write_text(f"[search]\ndefault_limit = {count}\n")
-                config.chmod(0o600)
+                set_access(config, 0o600)
             script = (
                 "import sys; from capalith.settings import load_settings, SettingsError\n"
                 "try: print(load_settings()['search']['default_limit'])\n"
@@ -62,12 +65,12 @@ class SettingsTests(unittest.TestCase):
             )
             for value in ("", "relative"):
                 with self.subTest(xdg=value):
-                    environment = {
+                    environment = isolated_environment({
                         "PATH": os.environ["PATH"],
                         "HOME": str(home),
                         "XDG_CONFIG_HOME": value,
                         "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
-                    }
+                    })
                     result = subprocess.run(
                         [sys.executable, "-c", script],
                         cwd=project,
@@ -102,12 +105,12 @@ class SettingsTests(unittest.TestCase):
 
             def embed(texts):
                 config.write_text("[semantic.projection]\nbody_chars = 128\n")
-                config.chmod(0o600)
+                set_access(config, 0o600)
                 return tuple(vector for _ in texts)
 
             with patch.dict(
                 os.environ,
-                {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")},
+                isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}),
                 clear=True,
             ):
                 store = Store(root / "catalog.sqlite3")
@@ -118,7 +121,7 @@ class SettingsTests(unittest.TestCase):
                 # vectors made from the prior projection.
                 os.environ["CAPALITH_CONFIG"] = str(config)
                 config.write_text("version = 1\n")
-                config.chmod(0o600)
+                set_access(config, 0o600)
                 with (
                     patch("capalith.semantic.embed_documents", side_effect=embed),
                     patch("capalith.store._semantic_query_vector", return_value=vector),
@@ -148,9 +151,9 @@ class SettingsTests(unittest.TestCase):
                 )
             config = root / "settings.toml"
             config.write_text("[search]\ndefault_limit = 1\n")
-            config.chmod(0o600)
+            set_access(config, 0o600)
             with (
-                patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True),
+                patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config)}), clear=True),
                 patch(
                     "capalith.semantic.embed_documents",
                     side_effect=SemanticUnavailable(),
@@ -173,14 +176,14 @@ class SettingsTests(unittest.TestCase):
             root = Path(directory)
             with patch.dict(
                 os.environ,
-                {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")},
+                isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}),
                 clear=True,
             ):
                 self.assertEqual(5, load_settings()["search"]["default_limit"])
                 config = root / "config/capalith/settings.toml"
                 config.parent.mkdir(parents=True, mode=0o700)
                 config.write_text("version = 1\n[search]\ndefault_limit = 1\n")
-                config.chmod(0o600)
+                set_access(config, 0o600)
                 self.assertEqual(1, load_settings()["search"]["default_limit"])
                 config.unlink()
                 self.assertEqual(5, load_settings()["search"]["default_limit"])
@@ -193,21 +196,21 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "settings.toml"
-            with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "CAPALITH_CONFIG": str(config)}), clear=True):
                 for text in (
                     "[search]\ndefalt_limit = 1",
                     "[search]\ndefault_limit = 0",
                     "[semantic.model]\ndimensions = true",
                 ):
                     config.write_text(text)
-                    config.chmod(0o600)
+                    set_access(config, 0o600)
                     with self.assertRaises(SettingsError):
                         load_settings()
                 config.write_text("version = 1")
-                config.chmod(0o666)
+                set_access(config, 0o666)
                 with self.assertRaisesRegex(SettingsError, "settings_untrusted"):
                     load_settings()
-                config.chmod(0o600)
+                set_access(config, 0o600)
                 link = root / "link.toml"
                 link.symlink_to(config)
                 os.environ["CAPALITH_CONFIG"] = str(link)
@@ -221,14 +224,14 @@ class SettingsTests(unittest.TestCase):
             root = Path(directory)
             with patch.dict(
                 os.environ,
-                {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")},
+                isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}),
                 clear=True,
             ):
                 original = semantic.model_key()
                 config = root / "config/capalith/settings.toml"
                 config.parent.mkdir(parents=True, mode=0o700)
                 config.write_text("[semantic.projection]\nbody_chars = 128\n")
-                config.chmod(0o600)
+                set_access(config, 0o600)
                 self.assertNotEqual(original, semantic.model_key())
                 self.assertNotEqual(
                     semantic.projection(

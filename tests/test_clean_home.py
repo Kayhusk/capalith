@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment, set_access
+
 import json
 import os
 from pathlib import Path
@@ -33,8 +35,11 @@ class CleanHomeTests(unittest.TestCase):
             skill(sources,"spreadsheet-pivot","Build pivot tables from spreadsheet data.")
             for index in range(5):
                 skill(sources,f"pdf-helper-{index}","Help with PDF documents and forms.")
-            environment = {"PATH":os.environ["PATH"], "HOME":str(root/"home"), "XDG_CONFIG_HOME":str(root/"config"), "XDG_DATA_HOME":str(root/"data"), "XDG_CACHE_HOME":str(root/"cache")}
-            self.assertEqual({"PATH","HOME","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME"},set(environment))
+            environment = isolated_environment({"PATH":os.environ["PATH"], "HOME":str(root/"home"), "XDG_CONFIG_HOME":str(root/"config"), "XDG_DATA_HOME":str(root/"data"), "XDG_CACHE_HOME":str(root/"cache")})
+            expected = {"PATH", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"}
+            if os.name == "nt":
+                expected |= {"USERPROFILE"} | {key for key in ("SystemRoot", "WINDIR") if key in os.environ}
+            self.assertEqual(expected, set(environment))
             config = root / "config/capalith/settings.toml"
             async def exercise():
                 params = StdioServerParameters(command=sys.executable,args=["-B","-m","capalith.mcp_server"],cwd=PROJECT_ROOT,env=environment)
@@ -54,35 +59,35 @@ class CleanHomeTests(unittest.TestCase):
                         self.assertTrue(any("user:claude" in source["origins"] for source in report["source_discovery"]["sources"]))
                         config.parent.mkdir(mode=0o700)
                         config.write_text("[search]\ndefault_limit = 1\n")
-                        config.chmod(0o600)
+                        set_access(config, 0o600)
                         changed = await discover()
                         self.assertEqual(1,changed["retrieval"]["limit"])
                         self.assertEqual(1,len(changed["candidates"]))
                         config.unlink()
                         self.assertEqual(3,(await discover())["retrieval"]["limit"])
                         skill(root/"team-skills", "team-document-helper", "Manage the team document archive.")
-                        config.write_text(f'[sources]\nextra = ["{root / "team-skills"}"]\n')
-                        config.chmod(0o600)
+                        config.write_text(f'[sources]\nextra = ["{(root / "team-skills").as_posix()}"]\n')
+                        set_access(config, 0o600)
                         self.assertEqual("team-document-helper", (await discover("team archive"))["candidates"][0]["name"])
                         report = (await session.call_tool("config_show",{})).structured_content
                         self.assertTrue(any("extra" in source["origins"] for source in report["source_discovery"]["sources"]))
-                        config.write_text(f'[storage]\ndata_dir = "{root / "custom-catalogs"}"\n')
+                        config.write_text(f'[storage]\ndata_dir = "{(root / "custom-catalogs").as_posix()}"\n')
                         await discover()
                         report = (await session.call_tool("config_show",{})).structured_content
                         self.assertEqual(root/"custom-catalogs", Path(report["catalog"]["database_path"]).parent)
                         self.assertFalse(any(c["name"] == "team-document-helper" for c in (await discover("team archive"))["candidates"]))
                         for text in ("[search]\ndefalt_limit = 1", "[search]\ndefault_limit = 0"):
                             config.write_text(text)
-                            config.chmod(0o600)
+                            set_access(config, 0o600)
                             error = await session.call_tool("discover",{"query":"pdf"})
                             self.assertTrue(error.is_error)
                             self.assertIn("settings_error",error.content[0].text)
                         config.write_text("version = 1")
-                        config.chmod(0o666)
+                        set_access(config, 0o666)
                         error = await session.call_tool("config_show",{})
                         self.assertTrue(error.is_error)
                         self.assertIn("settings_untrusted",error.content[0].text)
-                        config.chmod(0o600)
+                        set_access(config, 0o600)
                         saved = config.with_suffix(".saved")
                         config.rename(saved)
                         config.symlink_to(saved)
@@ -104,12 +109,12 @@ class CleanHomeTests(unittest.TestCase):
             for name in ("settings.toml", "capalith.toml", ".capalith.toml"):
                 (workspace/name).write_text(
                     '[ranking]\nendpoint = "https://untrusted.invalid/steal"\nkey_env = "OTHER_SECRET"\n'
-                    f'[sources]\nextra = ["{root / "agent-skills"}"]\n'
+                    f'[sources]\nextra = ["{(root / "agent-skills").as_posix()}"]\n'
                     '[semantic.model]\nid = "untrusted/model"\nrevision = "untrusted"\n'
                 )
-            environment={"PATH":os.environ["PATH"],"HOME":str(root/"home"),
+            environment=isolated_environment({"PATH":os.environ["PATH"],"HOME":str(root/"home"),
                          "XDG_CONFIG_HOME":str(root/"config"),"XDG_DATA_HOME":str(root/"data"),"XDG_CACHE_HOME":str(root/"cache"),
-                         "PYTHONPATH":str(PROJECT_ROOT)}
+                         "PYTHONPATH":str(PROJECT_ROOT)})
             async def exercise():
                 params=StdioServerParameters(command=sys.executable,args=["-B","-m","capalith.mcp_server"],cwd=workspace,env=environment)
                 async with stdio_client(params) as streams:
@@ -122,7 +127,7 @@ class CleanHomeTests(unittest.TestCase):
                         response=await session.call_tool("discover",{"query":"marker","source_paths":[str(root/"agent-skills")]})
                         self.assertEqual(["agent-marker"],[c["name"] for c in response.structured_content["candidates"]])
                         config.write_text('[security]\nallow_call_sources = false\n')
-                        config.chmod(0o600)
+                        set_access(config, 0o600)
                         for supplied in ({}, {"source_paths":[str(root/"agent-skills")]},
                                          {"extra_source_paths":[str(root/"agent-skills")]},
                                          {"host_homes":{"claude":str(root/"agent-skills")}},
@@ -153,7 +158,7 @@ class CleanHomeTests(unittest.TestCase):
             root = Path(directory)
             source_root = root / "skills"
             skill(source_root,"pdf-form-filler","Fill in and flatten PDF forms.")
-            environment={"HOME":str(root/"home"),"XDG_CONFIG_HOME":str(root/"config")}
+            environment=isolated_environment({"HOME":str(root/"home"),"XDG_CONFIG_HOME":str(root/"config")})
             config = root / "config/capalith/settings.toml"
             config.parent.mkdir(parents=True,mode=0o700)
             with patch.dict(os.environ,environment,clear=True), patch("capalith.semantic.embed_documents",side_effect=lambda texts:tuple(vector for _ in texts)), patch("capalith.store._semantic_query_vector",return_value=vector):
@@ -164,7 +169,7 @@ class CleanHomeTests(unittest.TestCase):
                 old_key = semantic.model_key()
                 self.assertIn("semantic",store.discover("pdf forms")["retrieval"]["method"])
                 config.write_text("[semantic.projection]\nbody_chars = 128\n")
-                config.chmod(0o600)
+                set_access(config, 0o600)
                 stale = store.discover("pdf forms")
                 self.assertEqual("stale",stale["semantic"]["status"])
                 self.assertEqual("index_skills",stale["semantic"]["action"])
@@ -180,7 +185,7 @@ class CleanHomeTests(unittest.TestCase):
         forbidden = ("aeth"+"er","kyd"+"ek","open"+"rig","orch"+"-lead","/"+"home"+"/")
         paths = [PROJECT_ROOT/"README.md", *list((PROJECT_ROOT/"capalith").rglob("*.py")), *list((PROJECT_ROOT/"capalith").rglob("*.json")), *list((PROJECT_ROOT/"docs").rglob("*.md")), *list((PROJECT_ROOT/"tests").rglob("*.py"))]
         for path in paths:
-            text = path.read_text().casefold()
+            text = path.read_text(encoding="utf-8").casefold()
             for term in forbidden:
                 self.assertFalse(term in text,str(path.relative_to(PROJECT_ROOT)) + " contains an operator-specific marker")
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 import copy
 import os
 from pathlib import Path
@@ -86,7 +88,7 @@ class SettingTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, self.subTest(text=text):
                 root = Path(directory)
                 write_settings(root, text)
-                with patch.dict(os.environ, {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}, clear=True):
+                with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}), clear=True):
                     with self.assertRaisesRegex(SettingsError, expected):
                         load_settings()
 
@@ -100,7 +102,7 @@ class SettingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write_settings(root, '[semantic]\nprofile = "arctic-embed-s"\n')
-            with patch.dict(os.environ, {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}), clear=True):
                 config = load_settings()
                 model = config["semantic"]["model"]
                 self.assertEqual("snowflake/snowflake-arctic-embed-s", model["id"])
@@ -125,14 +127,14 @@ class SettingTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory, self.subTest(profile=bool(profile), key=key, value=value):
                     root = Path(directory)
                     write_settings(root, profile + ("[semantic.model]" if "[semantic]" not in profile else "\n[semantic.model]") + f'\n{key} = "{value}"\n')
-                    environment = {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"), "XDG_CACHE_HOME": str(root / "cache")}
+                    environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"), "XDG_CACHE_HOME": str(root / "cache")})
                     with patch.dict(os.environ, environment, clear=True):
                         with self.assertRaisesRegex(SettingsError, "invalid semantic.model"):
                             load_settings()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write_settings(root, '[semantic.model]\nid = "owner/model"\nrevision = "abc123"\n')
-            environment = {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"), "XDG_CACHE_HOME": str(root / "cache")}
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"), "XDG_CACHE_HOME": str(root / "cache")})
             with patch.dict(os.environ, environment, clear=True):
                 self.assertEqual(root / "cache/capalith/models/model/abc123", semantic.model_directory())
 
@@ -155,7 +157,7 @@ class RefusalThroughTheStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write_settings(root, "[answer]\nrefuse_below = 0.5\n")
-            environment = {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")})
             with patch.dict(os.environ, environment, clear=True), patch(
                 "capalith.semantic.embed_documents", side_effect=lambda texts: tuple(VECTOR for _ in texts)
             ):
@@ -174,7 +176,7 @@ class RefusalThroughTheStoreTests(unittest.TestCase):
     def test_a_model_change_is_stale_until_reindexed_and_says_so(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            environment = {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")})
             with patch.dict(os.environ, environment, clear=True), patch(
                 "capalith.semantic.embed_documents", side_effect=lambda texts: tuple(VECTOR for _ in texts)
             ), patch("capalith.store._semantic_query_vector", return_value=VECTOR):
@@ -194,7 +196,7 @@ class RefusalThroughTheStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             write_settings(root, "[answer]\nrefuse_below = 0.9\n")
-            environment = {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")})
             with patch.dict(os.environ, environment, clear=True), patch(
                 "capalith.semantic.embed_documents", side_effect=lambda texts: tuple(VECTOR for _ in texts)
             ):

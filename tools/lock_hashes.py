@@ -27,6 +27,8 @@ TARGETS = {
     "linux-py313": (13, "linux-x86_64"),
     "macos-arm64-py311": (11, "macos-arm64"),
     "macos-arm64-py312": (12, "macos-arm64"),
+    "windows-py311": (11, "windows-x86_64"),
+    "windows-py312": (12, "windows-x86_64"),
 }
 WHEEL = re.compile(r"^(?P<name>.+?)-(?P<version>[^-]+)(?:-(?P<build>\d[^-]*))?-(?P<py>[^-]+)-(?P<abi>[^-]+)-(?P<plat>[^-]+)\.whl$")
 
@@ -108,6 +110,8 @@ def platform_fits(plat: str, family: str) -> bool:
             match = re.match(r"macosx_(\d+)_(\d+)_(arm64|universal2)$", tag)
             if match and int(match.group(1)) <= MACOS_MAJOR:
                 return True
+        elif family == "windows-x86_64" and tag == "win_amd64":
+            return True
     return False
 
 
@@ -126,11 +130,13 @@ def main(argv: list[str] | None = None) -> int:
     except LockError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    releases = {(n, v): release_files(n, v) for n, v in packages}
+    windows_additions = pins(ROOT / 'requirements-windows.in') if (ROOT / 'requirements-windows.in').exists() else []
+    releases = {(n, v): release_files(n, v) for n, v in packages + windows_additions}
     missing_any = False
     for target, (minor, family) in TARGETS.items():
         lines, missing = ["--only-binary=:all:", ""], []
-        for name, version in packages:
+        selected = packages + windows_additions if family == 'windows-x86_64' else packages
+        for name, version in selected:
             digests = sorted({
                 f["digests"]["sha256"] for f in releases[(name, version)]
                 if (m := WHEEL.match(f["filename"])) and python_fits(m["py"], m["abi"], minor) and platform_fits(m["plat"], family)
@@ -141,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
             lines.append(f"{name}=={version} \\")
             lines.extend(f"    --hash=sha256:{d}" + (" \\" if i < len(digests) - 1 else "") for i, d in enumerate(digests))
             lines.append("")
-        print(f"{target}: {len(packages) - len(missing)} of {len(packages)} pins have a fitting wheel" + (f"; missing: {', '.join(missing)}" if missing else ""))
+        print(f"{target}: {len(selected) - len(missing)} of {len(selected)} pins have a fitting wheel" + (f"; missing: {', '.join(missing)}" if missing else ""))
         missing_any = missing_any or bool(missing)
         if not arguments.check:
             (ROOT / f"requirements-{target}.txt").write_text("\n".join(lines))

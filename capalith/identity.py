@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from capalith import filesystem as fs
 import posixpath
 import stat
 from dataclasses import dataclass
@@ -11,8 +12,8 @@ from typing import Any
 ARTIFACT_ID_DOMAIN = b"capalith-artifact-v1\0"
 BUNDLE_DIGEST_DOMAIN = b"capalith-bundle-v1\0"
 _CHUNK_SIZE = 1024 * 1024
-_DIRECTORY_OPEN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
-_FILE_OPEN_FLAGS = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+_DIRECTORY_OPEN_FLAGS = fs.O_RDONLY | fs.O_DIRECTORY | fs.O_CLOEXEC | fs.O_NOFOLLOW
+_FILE_OPEN_FLAGS = fs.O_RDONLY | fs.O_CLOEXEC | fs.O_NOFOLLOW | fs.O_NONBLOCK
 _Metadata = tuple[int, int, int, int, int, int, int]
 _DirectoryRecord = tuple[str, bytes, int, _Metadata]
 _FileEntry = tuple[str, bytes, int, str, _Metadata]
@@ -78,12 +79,12 @@ def _list_directory(
     path: Path, descriptor: int
 ) -> list[tuple[str, bytes, os.stat_result]]:
     entries: list[tuple[str, bytes, os.stat_result]] = []
-    for name in os.listdir(descriptor):
+    for name in fs.listdir(descriptor):
         try:
             encoded_name = name.encode("utf-8")
         except UnicodeEncodeError as error:
             raise _entry_error(path / name, "path is not valid UTF-8") from error
-        entry_stat = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        entry_stat = fs.stat(name, dir_fd=descriptor, follow_symlinks=False)
         entries.append((name, encoded_name, entry_stat))
     entries.sort(key=lambda item: item[1])
     return entries
@@ -119,10 +120,10 @@ def _collect_files(
             )
             entry_path = bundle_root / entry_relative
 
-            if stat.S_ISLNK(entry_stat.st_mode):
+            if fs.is_link(entry_stat):
                 raise _entry_error(entry_path, "symbolic links are not supported")
             if stat.S_ISDIR(entry_stat.st_mode):
-                child_descriptor = os.open(
+                child_descriptor = fs.open(
                     name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor
                 )
                 directory_descriptors.append(child_descriptor)
@@ -166,15 +167,17 @@ def _hash_file(
     name: str,
     initial_metadata: _Metadata,
     bundle_hash: Any,
+    executable_paths: frozenset[str] | None = None,
 ) -> FileRecord:
-    descriptor = os.open(name, _FILE_OPEN_FLAGS, dir_fd=parent_descriptor)
+    descriptor = fs.open(name, _FILE_OPEN_FLAGS, dir_fd=parent_descriptor)
     try:
         before = os.fstat(descriptor)
         _require_regular(path, before)
         if initial_metadata != _metadata(before):
             raise _entry_error(path, "entry changed while being hashed")
 
-        executable = bool(before.st_mode & 0o111)
+        executable = (encoded_relative.decode('utf-8') in executable_paths
+                      if executable_paths is not None else bool(before.st_mode & 0o111))
         size = before.st_size
         bundle_hash.update(b"F")
         bundle_hash.update(len(encoded_relative).to_bytes(8, "big"))
@@ -196,7 +199,7 @@ def _hash_file(
     finally:
         os.close(descriptor)
 
-    final = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
+    final = fs.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
     _require_regular(path, final)
     if initial_metadata != _metadata(final):
         raise _entry_error(path, "entry changed while being hashed")
@@ -234,6 +237,7 @@ def _hash_bundle_descriptor(
     bundle_root: Path,
     root_descriptor: int,
     root_metadata: _Metadata,
+    *, executable_paths: frozenset[str] | None = None,
 ) -> BundleManifest:
     directory_descriptors = [root_descriptor]
     try:
@@ -265,6 +269,7 @@ def _hash_bundle_descriptor(
                     name,
                     initial_metadata,
                     bundle_hash,
+                    executable_paths,
                 )
                 for (
                     relative,
@@ -276,7 +281,7 @@ def _hash_bundle_descriptor(
             )
 
             _verify_directories(bundle_root, directories, snapshots)
-            final_root_path_stat = os.stat(bundle_root, follow_symlinks=False)
+            final_root_path_stat = fs.stat(bundle_root, follow_symlinks=False)
             _require_directory(bundle_root, final_root_path_stat)
             if root_metadata != _metadata(final_root_path_stat):
                 raise _entry_error(bundle_root, "skill directory changed while being read")
@@ -305,12 +310,12 @@ def hash_bundle(bundle_root: Path) -> BundleManifest:
         except UnicodeEncodeError as error:
             raise _entry_error(bundle_root, "path is not valid UTF-8") from error
 
-        root_descriptor = os.open(bundle_root, _DIRECTORY_OPEN_FLAGS)
+        root_descriptor = fs.open(bundle_root, _DIRECTORY_OPEN_FLAGS)
         root_stat = os.fstat(root_descriptor)
         _require_directory(bundle_root, root_stat)
         root_metadata = _metadata(root_stat)
 
-        root_path_stat = os.stat(bundle_root, follow_symlinks=False)
+        root_path_stat = fs.stat(bundle_root, follow_symlinks=False)
         _require_directory(bundle_root, root_path_stat)
         if root_metadata != _metadata(root_path_stat):
             raise _entry_error(bundle_root, "skill directory changed while being read")

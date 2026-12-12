@@ -26,7 +26,7 @@ The built-in transport provides no money cap or usage journal. [TypeSafe documen
 
 Set the absolute configuration path in the environment that starts the CLI or MCP server. This explicit setting takes precedence over the built-in route, including when the built-in variables are present. An invalid explicit config falls back to free ranking; it does not switch providers. Clients which filter subprocess environments must forward the pointer, together with the host adapter's module location. This is an operator setting; a search cannot select an adapter or destination.
 
-The configuration file and its containing directory must belong to the calling user, with neither group nor world write permission. Use a private directory and file (0700 and 0600 respectively). Other ownership or writable modes return `configuration_error` before any transport import or provider call.
+The configuration file and its containing directory must pass the [platform's ownership and write-access checks](settings.md#catalog-directory-trust). On Linux and macOS, they must belong to the calling user with neither group nor world write permission; use modes 0700 and 0600 respectively. Windows checks the native owner and DACL, rather than POSIX mode bits. Unsafe ownership or access returns `configuration_error` before any transport import or provider call.
 
 ```json
 {

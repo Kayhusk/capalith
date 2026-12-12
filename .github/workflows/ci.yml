@@ -7,10 +7,9 @@ on:
 permissions:
   contents: read
 
-# Linux x86_64 with CPython 3.11 is the only supported platform.
-# The macOS arm64 jobs count: a failure there fails the workflow. They are not required checks (that is a repository setting).
-# The Linux 3.12 and 3.13 jobs and WSL2 run so that their results can be read; they do not fail the workflow
-# (continue-on-error) and nothing lists them as supported until each has passed here.
+# Native Linux x86_64, macOS arm64 and Windows x86_64 run CPython 3.11/3.12.
+# Every native-platform failure fails the workflow. Branch protection is a separate repository setting.
+# Linux 3.13 and WSL2 remain additional experimental checks.
 # Runner labels are from GitHub's hosted-runner reference: ubuntu-24.04, macos-15 (arm64), windows-2025.
 # Per-platform requirement files come from tools/lock_hashes.py (public PyPI metadata, no install).
 jobs:
@@ -32,11 +31,15 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --require-hashes -r requirements.txt
       - run: PYTHONWARNINGS=error python -m unittest discover -s tests -v
+      - name: Provision and execute the default semantic model
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/capalith-model-cache
+        run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
 
   linux-newer-python:
-    name: "linux x86_64, CPython ${{ matrix.python }} (not yet proven)"
+    name: "Linux x86_64, CPython ${{ matrix.python }}"
     runs-on: ubuntu-24.04
-    continue-on-error: true
+    continue-on-error: ${{ matrix.experimental }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -44,8 +47,10 @@ jobs:
         include:
           - python: "3.12"
             lock: requirements-linux-py312.txt
+            experimental: false
           - python: "3.13"
             lock: requirements-linux-py313.txt
+            experimental: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -53,6 +58,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --require-hashes -r ${{ matrix.lock }}
       - run: PYTHONWARNINGS=error python -m unittest discover -s tests -v
+      - name: Provision and execute the default semantic model
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/capalith-model-cache
+        run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
 
   macos:
     name: "macOS arm64, CPython ${{ matrix.python }}"
@@ -73,9 +82,37 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --require-hashes -r ${{ matrix.lock }}
       - run: PYTHONWARNINGS=error python -m unittest discover -s tests -v
+      - name: Provision and execute the default semantic model
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/capalith-model-cache
+        run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
+
+  windows:
+    name: "Windows x86_64 native, CPython ${{ matrix.python }}"
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.11"
+            lock: requirements-windows-py311.txt
+          - python: "3.12"
+            lock: requirements-windows-py312.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --require-hashes -r ${{ matrix.lock }}
+      - run: python -W error -m unittest discover -s tests -v
+      - name: Provision and execute the default semantic model
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/capalith-model-cache
+        run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
 
   wsl:
-    name: "Windows with WSL2, Ubuntu 24.04 (not yet proven)"
+    name: "Windows with WSL2, Ubuntu 24.04 (experimental)"
     runs-on: windows-2025
     continue-on-error: true
     timeout-minutes: 30
