@@ -65,6 +65,7 @@ class IdentityTests(unittest.TestCase):
             first_artifact_id,
         )
 
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO and rename-while-open semantics; Windows reparse tests run natively')
     def test_bundle_digest_rejects_unsafe_entries_and_directory_swaps(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             bundle = make_skill(Path(temp_dir))

@@ -65,9 +65,10 @@ def _observe_bundle(
     root: Path,
     descriptor: int,
     root_metadata: _Metadata,
+    *, executable_paths: frozenset[str] | None = None,
 ) -> ArtifactObservation:
     bundle = root if bundle_path == "." else root / bundle_path
-    manifest = _hash_bundle_descriptor(bundle, descriptor, root_metadata)
+    manifest = _hash_bundle_descriptor(bundle, descriptor, root_metadata, executable_paths=executable_paths)
     return ArtifactObservation(
         artifact_id(source_id, bundle_path),
         bundle_path,
@@ -375,8 +376,14 @@ def _stage_git_source(
                     root,
                     descriptor,
                     root_metadata,
+                    executable_paths=frozenset(
+                        '/'.join(parts[len(prefix):])
+                        for mode, _object, parts in tree_records
+                        if mode == b'100755' and parts[:len(prefix)] == prefix
+                    ),
                 )
                 for bundle_path, descriptor, root_metadata in bundles
+                for prefix in [() if bundle_path == '.' else tuple(bundle_path.split('/'))]
             )
             _verify_bundle_paths(root, descriptors[0], bundles)
         finally:

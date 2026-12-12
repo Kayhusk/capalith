@@ -63,6 +63,9 @@ class IntakeTests(unittest.TestCase):
             binary_bytes = b"\x00\xffraw\r\nblob\x80\x00"
             (bundle / "references" / "data.bin").write_bytes(binary_bytes)
             git("-C", work, "add", bundle_path)
+            # The committed Git mode is authoritative on Windows too, where
+            # chmod does not set an executable bit in the working tree.
+            git("-C", work, "update-index", "--chmod=+x", str(executable.relative_to(work).as_posix()))
             git("-C", work, "commit", "-m", "add raw blob skill")
             commit = git("-C", work, "rev-parse", "HEAD").stdout.strip().decode()
             git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")

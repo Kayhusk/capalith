@@ -41,6 +41,11 @@ def _user_sid():
         return win32security.GetTokenInformation(token, win32security.TokenUser)[0]
 
 
+def _owner_sid():
+    with win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY) as token:
+        return win32security.GetTokenInformation(token, win32security.TokenOwner)
+
+
 def _trusted_sids():
     return (_user_sid(), win32security.CreateWellKnownSid(win32security.WinLocalSystemSid),
             win32security.CreateWellKnownSid(win32security.WinBuiltinAdministratorsSid))
@@ -48,6 +53,7 @@ def _trusted_sids():
 
 def _private_attributes(*, directory: bool = False):
     descriptor = win32security.SECURITY_DESCRIPTOR()
+    descriptor.SetSecurityDescriptorOwner(_user_sid(), False)
     acl = win32security.ACL()
     flags = win32con.OBJECT_INHERIT_ACE | win32con.CONTAINER_INHERIT_ACE if directory else 0
     for sid in _trusted_sids():
@@ -92,7 +98,7 @@ def open(path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> i
     disposition = win32con.OPEN_EXISTING
     if flags & os.O_CREAT:
         disposition = win32con.CREATE_NEW if flags & os.O_EXCL else win32con.OPEN_ALWAYS
-    native_flags = win32con.FILE_FLAG_OPEN_REPARSE_POINT | win32con.FILE_FLAG_BACKUP_SEMANTICS
+    native_flags = win32file.FILE_FLAG_OPEN_REPARSE_POINT | win32con.FILE_FLAG_BACKUP_SEMANTICS
     handle = None
     try:
         # No FILE_SHARE_DELETE: the opened object remains named while held.
@@ -161,13 +167,15 @@ def _security(descriptor: int):
 
 
 def owned_by_caller(descriptor: int) -> bool:
-    return _security(descriptor).GetSecurityDescriptorOwner() == _user_sid()
+    return _security(descriptor).GetSecurityDescriptorOwner() in (_user_sid(), _owner_sid())
 
 
 def trust_issue(descriptor: int, *, catalog: bool = False, private: bool = False) -> str | None:
     security = _security(descriptor)
     trusted = _trusted_sids()
-    owners = trusted if catalog else trusted[:1]
+    # Elevated Windows tokens may create ordinary files owned by the token's
+    # default owner (Administrators), rather than its individual user SID.
+    owners = trusted if catalog else (trusted[0], _owner_sid())
     if security.GetSecurityDescriptorOwner() not in owners:
         return "belongs to another user"
     acl = security.GetSecurityDescriptorDacl()
@@ -194,12 +202,12 @@ def flock(descriptor: int, operation: int) -> None:
     overlap = pywintypes.OVERLAPPED()
     try:
         if operation & 8:
-            win32file.UnlockFileEx(handle, 0, 1, overlap)
+            win32file.UnlockFileEx(handle, 1, 0, overlap)
         else:
             flags = win32con.LOCKFILE_EXCLUSIVE_LOCK if operation & 2 else 0
             if operation & 4:
                 flags |= win32con.LOCKFILE_FAIL_IMMEDIATELY
-            win32file.LockFileEx(handle, flags, 0, 1, overlap)
+            win32file.LockFileEx(handle, flags, 1, 0, overlap)
     except pywintypes.error as error:
         raise _error(error) from None
 

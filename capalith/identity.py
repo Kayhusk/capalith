@@ -167,6 +167,7 @@ def _hash_file(
     name: str,
     initial_metadata: _Metadata,
     bundle_hash: Any,
+    executable_paths: frozenset[str] | None = None,
 ) -> FileRecord:
     descriptor = fs.open(name, _FILE_OPEN_FLAGS, dir_fd=parent_descriptor)
     try:
@@ -175,7 +176,8 @@ def _hash_file(
         if initial_metadata != _metadata(before):
             raise _entry_error(path, "entry changed while being hashed")
 
-        executable = bool(before.st_mode & 0o111)
+        executable = (encoded_relative.decode('utf-8') in executable_paths
+                      if executable_paths is not None else bool(before.st_mode & 0o111))
         size = before.st_size
         bundle_hash.update(b"F")
         bundle_hash.update(len(encoded_relative).to_bytes(8, "big"))
@@ -235,6 +237,7 @@ def _hash_bundle_descriptor(
     bundle_root: Path,
     root_descriptor: int,
     root_metadata: _Metadata,
+    *, executable_paths: frozenset[str] | None = None,
 ) -> BundleManifest:
     directory_descriptors = [root_descriptor]
     try:
@@ -266,6 +269,7 @@ def _hash_bundle_descriptor(
                     name,
                     initial_metadata,
                     bundle_hash,
+                    executable_paths,
                 )
                 for (
                     relative,

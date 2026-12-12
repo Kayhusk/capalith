@@ -699,7 +699,7 @@ def _read_manifest_file(bundle_descriptor: int, file: FileRecord) -> bytes:
             or _metadata(opened) != _metadata(after)
             or _metadata(after) != _metadata(final)
             or file.size != len(content)
-            or file.executable != bool(after.st_mode & 0o111)
+            or (not fs.WINDOWS and file.executable != bool(after.st_mode & 0o111))
             or file.sha256 != f"sha256:{hashlib.sha256(content).hexdigest()}"
         ):
             raise CatalogError("bundle files changed during scan")

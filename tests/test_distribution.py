@@ -40,6 +40,7 @@ class DistributionTests(unittest.TestCase):
                 "fastembed==0.8.0",
                 "numpy==2.4.6",
                 "huggingface-hub==1.29.0",
+                "pywin32==312; sys_platform == 'win32'",
             },
             set(project["dependencies"]),
         )

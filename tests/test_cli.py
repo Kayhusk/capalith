@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import set_access
+
 import io
 import json
 import os
@@ -96,7 +98,7 @@ class CliDatabasePathTests(unittest.TestCase):
         self.root = Path(directory.name)
         config = self.root / "settings.toml"
         config.write_text("", encoding="utf-8")
-        config.chmod(0o600)
+        set_access(config, 0o600)
         environment = patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)})
         environment.start()
         self.addCleanup(environment.stop)
@@ -126,7 +128,7 @@ class CliDatabasePathTests(unittest.TestCase):
         before = snapshot_database_state(database)
         shared = self.root / "shared"
         shared.mkdir(mode=0o777)
-        shared.chmod(0o777)  # Other users can replace the link, even though this test creates it.
+        set_access(shared, 0o777)  # Other users can replace the link, even though this test creates it.
         linked = shared / "catalog-folder"
         linked.symlink_to(real, target_is_directory=True)
 

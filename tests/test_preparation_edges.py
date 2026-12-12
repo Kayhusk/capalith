@@ -1,6 +1,8 @@
 """Observable readiness and single-preparation behavior under the SDK's cancellation scopes."""
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 import asyncio
 from capalith import filesystem as fcntl
 import os
@@ -28,9 +30,9 @@ class PreparationEdges(unittest.TestCase):
         config = self.root / "settings.toml"
         config.write_text("[semantic]\nenabled=false\n")
         config.chmod(0o600)
-        self.environment = patch.dict(os.environ, {"PATH": os.environ["PATH"], "HOME": str(self.root),
+        self.environment = patch.dict(os.environ, isolated_environment({"PATH": os.environ["PATH"], "HOME": str(self.root),
             "XDG_DATA_HOME": str(self.root / "data"), "XDG_CONFIG_HOME": str(self.root / "config"),
-            "XDG_CACHE_HOME": str(self.root / "cache"), "CAPALITH_CONFIG": str(config)}, clear=True)
+            "XDG_CACHE_HOME": str(self.root / "cache"), "CAPALITH_CONFIG": str(config)}), clear=True)
         self.environment.start()
         self.addCleanup(self.environment.stop)
 

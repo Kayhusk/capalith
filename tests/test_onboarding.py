@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment
+
 from capalith import filesystem as fcntl
 import os
 import subprocess
@@ -115,8 +117,8 @@ class OnboardingTests(unittest.TestCase):
             async def exercise() -> None:
                 parameters = StdioServerParameters(
                     command=sys.executable, args=["-m", "capalith.mcp_server"],
-                    env={"PATH": os.environ["PATH"], "HOME": str(root),
-                         "HERMES_HOME": str(profile), "XDG_DATA_HOME": str(root / "data")},
+                    env=isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root),
+                         "HERMES_HOME": str(profile), "XDG_DATA_HOME": str(root / "data")}),
                 )
                 async with stdio_client(parameters) as streams:
                     async with ClientSession(*streams) as session:
@@ -170,9 +172,9 @@ class OnboardingTests(unittest.TestCase):
                 parameters = StdioServerParameters(
                     command=sys.executable, args=["-m", "capalith.mcp_server"],
                     cwd=str(root),
-                    env={"PATH": os.environ["PATH"], "PYTHONPATH": str(Path.cwd()),
+                    env=isolated_environment({"PATH": os.environ["PATH"], "PYTHONPATH": str(Path.cwd()),
                          "HOME": str(root), "HERMES_HOME": str(root / "profile"),
-                         "XDG_DATA_HOME": str(root / "data")},
+                         "XDG_DATA_HOME": str(root / "data")}),
                 )
                 async with stdio_client(parameters) as streams:
                     async with ClientSession(*streams) as session:
@@ -230,8 +232,8 @@ class OnboardingTests(unittest.TestCase):
                 command=sys.executable,
                 args=["-m", "capalith.mcp_server", "--extra-source", str(extra.parent)],
                 cwd=str(root),
-                env={"PATH": os.environ["PATH"], "PYTHONPATH": str(Path.cwd()),
-                     "HOME": str(root), "HERMES_HOME": str(root / "profile"), "XDG_DATA_HOME": str(data)},
+                env=isolated_environment({"PATH": os.environ["PATH"], "PYTHONPATH": str(Path.cwd()),
+                     "HOME": str(root), "HERMES_HOME": str(root / "profile"), "XDG_DATA_HOME": str(data)}),
             )
 
             async def exercise() -> None:
@@ -259,8 +261,8 @@ class OnboardingTests(unittest.TestCase):
             async def exercise() -> None:
                 parameters = StdioServerParameters(
                     command=sys.executable, args=["-m", "capalith.mcp_server"],
-                    env={"PATH": os.environ["PATH"], "HOME": str(root), "HERMES_HOME": str(root / "hermes"),
-                         "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(root/"config"), "XDG_CACHE_HOME": str(root/"cache")},
+                    env=isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root), "HERMES_HOME": str(root / "hermes"),
+                         "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(root/"config"), "XDG_CACHE_HOME": str(root/"cache")}),
                 )
                 async with stdio_client(parameters) as streams:
                     async with ClientSession(*streams) as session:
@@ -331,10 +333,10 @@ class OnboardingTests(unittest.TestCase):
             async def exercise() -> None:
                 parameters = StdioServerParameters(
                     command=sys.executable, args=["-m", "capalith.mcp_server"], cwd=str(workspace),
-                    env={**os.environ, "PYTHONPATH": str(Path.cwd()), "HOME": str(home),
+                    env=isolated_environment({**os.environ, "PYTHONPATH": str(Path.cwd()), "HOME": str(home),
                          "HERMES_HOME": str(root / "hermes"), "CLAUDE_CONFIG_DIR": str(root / "claude"),
                          "CODEX_HOME": str(home / ".codex"), "EXTRA_SKILLS": "../external",
-                         "XDG_DATA_HOME": str(root / "data")},
+                         "XDG_DATA_HOME": str(root / "data")}),
                 )
                 async with stdio_client(parameters) as streams:
                     async with ClientSession(*streams) as session:
@@ -380,8 +382,8 @@ class OnboardingTests(unittest.TestCase):
             async def exercise() -> None:
                 parameters = StdioServerParameters(
                     command=sys.executable, args=["-m", "capalith.mcp_server"], cwd=str(server_cwd),
-                    env={"PATH": os.environ["PATH"], "PYTHONPATH": str(Path.cwd()),
-                         "HOME": str(home), "XDG_DATA_HOME": str(root / "data")},
+                    env=isolated_environment({"PATH": os.environ["PATH"], "PYTHONPATH": str(Path.cwd()),
+                         "HOME": str(home), "XDG_DATA_HOME": str(root / "data")}),
                 )
                 async with stdio_client(parameters) as streams:
                     async with ClientSession(*streams) as session:
@@ -426,10 +428,10 @@ class OnboardingTests(unittest.TestCase):
             native, explicit = root / "native", root / "explicit"
             for workspace in (native, explicit):
                 make_skill(workspace / ".agents/skills", workspace.name)
-            with patch.dict(os.environ, {"HOME": str(root), "HERMES_HOME": str(root / "hermes"),
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "HERMES_HOME": str(root / "hermes"),
                                          "CLAUDE_CONFIG_DIR": str(root / "claude"),
                                          "CODEX_HOME": str(root / "codex"),
-                                         "CLAUDE_PROJECT_DIR": str(native)}):
+                                         "CLAUDE_PROJECT_DIR": str(native)})):
                 self.assertEqual(str(native), discover_sources()["workspace"])
                 self.assertEqual(str(explicit), discover_sources(explicit)["workspace"])
 
@@ -444,9 +446,9 @@ class OnboardingTests(unittest.TestCase):
             (bundle / "other").symlink_to(outside, target_is_directory=True)
             (root / ".agents").mkdir()
             (root / ".agents/skills").symlink_to(bundle, target_is_directory=True)
-            with patch.dict(os.environ, {"HOME": str(root), "HERMES_HOME": str(root / "hermes"),
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "HERMES_HOME": str(root / "hermes"),
                                          "CLAUDE_CONFIG_DIR": str(root / "claude"),
-                                         "CODEX_HOME": str(root / "codex")}):
+                                         "CODEX_HOME": str(root / "codex")})):
                 for marker_is_directory in (False, True):
                     if marker_is_directory:
                         (bundle / "SKILL.md").unlink()
@@ -468,14 +470,16 @@ class OnboardingTests(unittest.TestCase):
                 data = root / "data"
                 data.mkdir()
                 swapped = False
-                original_open, original_mkdir = os.open, os.mkdir
+                from capalith import filesystem as fs
+                original_open, original_mkdir = fs.open, fs.mkdir
 
                 def swap() -> None:
                     nonlocal swapped
                     target = data if phase == "mkdir" else data / "capalith/catalogs"
+                    # Windows pins held directory names and refuses the swap itself.
+                    swapped = True
                     target.rename(root / "parked")
                     target.symlink_to(bundle, target_is_directory=True)
-                    swapped = True
 
                 def open_at(path, *args, **kwargs):
                     if phase == "lock" and str(path).endswith(".lock") and not swapped:
@@ -489,8 +493,8 @@ class OnboardingTests(unittest.TestCase):
 
                 descriptors = open_descriptors()
                 with patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}), \
-                     patch("os.open", side_effect=open_at), \
-                     patch("os.mkdir", side_effect=mkdir_at):
+                     patch("capalith.filesystem.open", side_effect=open_at), \
+                     patch("capalith.filesystem.mkdir", side_effect=mkdir_at):
                     with self.assertRaises((OSError, StoreError)):
                         prepare_catalog([selected])
                 self.assertTrue(swapped)

@@ -379,7 +379,8 @@ class StoreDirectoryUntrusted(StoreError):
         super().__init__(untrusted_path_message(
             "catalog_directory_untrusted", "directory", folder, why,
             "chmod go-w {path}" if owned_by_caller and why == "can be written by group or others" else None,
-            "Choose a folder you own or a protected root-owned folder; select a catalog there with --db, or update storage.data_dir or ranking.cache_dir.",
+            ("Choose a folder you own with a protected Windows ACL; select a catalog there with --db, or update storage.data_dir or ranking.cache_dir."
+             if fs.WINDOWS else "Choose a folder you own or a protected root-owned folder; select a catalog there with --db, or update storage.data_dir or ranking.cache_dir."),
         ))
 
 
@@ -397,7 +398,10 @@ class StoreLinkRefused(StoreError):
 def _is_link(name: str, folder_descriptor: int) -> bool:
     """Whether `name`, looked at (not followed) through the held folder, is a link; any trouble looking means no."""
     try:
-        return stat.S_ISLNK(fs.stat(name, dir_fd=folder_descriptor, follow_symlinks=False).st_mode)
+        information = fs.stat(name, dir_fd=folder_descriptor, follow_symlinks=False)
+        return stat.S_ISLNK(information.st_mode) or (
+            fs.WINDOWS and bool(information.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        )
     except OSError:
         return False
 

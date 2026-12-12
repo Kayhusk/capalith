@@ -51,6 +51,38 @@ class NativeWindowsTests(unittest.TestCase):
                     os.close(one)
                 os.close(two)
 
+    def test_completed_search_releases_directory_handles_for_rename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root/'catalogs'
+            folder.mkdir()
+            source = root/'skills'
+            make_skill(source)
+            store = Store(folder/'catalog.sqlite3')
+            store.initialize()
+            registered = store.add_local_source(source)
+            scan_local_source(store,registered.id)
+            self.assertEqual('demo',store.discover('demo')['candidates'][0]['name'])
+            folder.rename(root/'moved')
+            self.assertTrue((root/'moved/catalog.sqlite3').is_file())
+
+    def test_live_catalog_pins_ancestor_names_until_connection_closes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ancestor = root/'ancestor'
+            folder = ancestor/'catalogs'
+            folder.mkdir(parents=True)
+            store = Store(folder/'catalog.sqlite3')
+            store.initialize()
+            connection = store._connect()
+            try:
+                with self.assertRaises(PermissionError):
+                    ancestor.rename(root/'moved')
+                self.assertEqual(1,connection.execute('SELECT 1').fetchone()[0])
+            finally:
+                connection.close()
+            ancestor.rename(root/'moved')
+
     def test_settings_and_catalog_refuse_a_world_writable_acl(self):
         import win32security
         import ntsecuritycon

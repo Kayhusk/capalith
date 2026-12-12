@@ -6,6 +6,8 @@ in 10, so "good" is shown only where something judged it.
 """
 from __future__ import annotations
 
+from tests.helpers import isolated_environment, set_access
+
 from tests.helpers import CATALOG_SETUP_MESSAGE
 
 import copy
@@ -220,13 +222,13 @@ class ErrorTests(unittest.TestCase):
         folder.mkdir(parents=True)
         path = folder / "settings.toml"
         path.write_text("version = 1\n")
-        os.chmod(root / "config", 0o700)
-        os.chmod(folder, folder_mode)
-        os.chmod(path, file_mode)
+        set_access(root / "config", 0o700)
+        set_access(folder, folder_mode)
+        set_access(path, file_mode)
         return path
 
     def load(self, root: Path):
-        with patch.dict(os.environ, {"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}, clear=True):
+        with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}), clear=True):
             return load_settings()
 
     def start(self, root: Path, settings_text: str):
@@ -236,8 +238,8 @@ class ErrorTests(unittest.TestCase):
         (skills / "demo/SKILL.md").write_text("---\nname: demo\ndescription: Test skill.\n---\n", encoding="utf-8")
         config = root / "capalith.toml"
         config.write_text(settings_text)
-        config.chmod(0o600)
-        root.chmod(0o700)
+        set_access(config, 0o600)
+        set_access(root, 0o700)
         parameters = StdioServerParameters(
             command=sys.executable, args=["-m", "capalith.mcp_server", "--source", str(skills), "--config", str(config)],
             cwd=PROJECT_ROOT,
@@ -282,15 +284,21 @@ class ErrorTests(unittest.TestCase):
             message = str(raised.exception)
             self.assertTrue(message.startswith("settings_untrusted: directory"), message)
             self.assertIn(str(path.parent), message)
-            self.assertIn(f"chmod go-w {path.parent}", message)
-            os.chmod(path.parent, 0o755)
-            os.chmod(path, 0o664)
+            if os.name == "nt":
+                self.assertNotIn("chmod", message)
+            else:
+                self.assertIn(f"chmod go-w {path.parent}", message)
+            set_access(path.parent, 0o755)
+            set_access(path, 0o664)
             with self.assertRaises(SettingsError) as raised:
                 self.load(root)
             self.assertTrue(str(raised.exception).startswith("settings_untrusted: file"))
-            self.assertIn(f"chmod go-w {path}", str(raised.exception))
+            if os.name == "nt":
+                self.assertNotIn("chmod", str(raised.exception))
+            else:
+                self.assertIn(f"chmod go-w {path}", str(raised.exception))
             # the check itself is not loosened: the file is still refused until its mode is fixed
-            os.chmod(path, 0o644)
+            set_access(path, 0o644)
             self.assertEqual(1, self.load(root)["version"])
 
     def test_a_link_has_no_chmod_in_its_message_but_says_why(self):
@@ -315,14 +323,14 @@ class ErrorTests(unittest.TestCase):
                 (root / name).mkdir(parents=True)
             # Keep this workspace independent of a Git checkout above TMPDIR.
             (root / "work/.git").mkdir()
-            os.chmod(root / "config", 0o700)
-            os.chmod(root / "config/capalith", 0o700)
+            set_access(root / "config", 0o700)
+            set_access(root / "config/capalith", 0o700)
             custom = root / "elsewhere"
             settings = root / "config/capalith/settings.toml"
-            settings.write_text(f'version = 1\n[sources.hosts.claude]\nhome_default = "{custom}"\n')
-            settings.chmod(0o600)
-            environment = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
-                           "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache")}
+            settings.write_text(f'version = 1\n[sources.hosts.claude]\nhome_default = "{custom.as_posix()}"\n')
+            set_access(settings, 0o600)
+            environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
+                           "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache")})
 
             async def exercise():
                 params = StdioServerParameters(command=sys.executable, args=["-m", "capalith.mcp_server"], cwd=PROJECT_ROOT, env=environment)
@@ -352,7 +360,7 @@ class ErrorTests(unittest.TestCase):
                     order.append("download")
                     raise RuntimeError("no network in this test")
 
-            with patch.dict(os.environ, {"HOME": str(root), "XDG_CACHE_HOME": str(root / "cache")}, clear=True), \
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CACHE_HOME": str(root / "cache")}), clear=True), \
                     patch.object(semantic.importlib, "import_module", lambda name: Hub):
                 with self.assertRaises(semantic.SemanticUnavailable):
                     semantic.provision_model(announce=lambda text: (order.append("announce"), notices.append(text)))
@@ -371,7 +379,7 @@ class ErrorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             out, err = io.StringIO(), io.StringIO()
-            with patch.dict(os.environ, {"HOME": str(root), "XDG_CACHE_HOME": str(root / "cache")}, clear=True):
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CACHE_HOME": str(root / "cache")}), clear=True):
                 def fake(announce=None):
                     announce("NOTICE TEXT")
                     return root / "model"

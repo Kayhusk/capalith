@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import isolated_environment, process_running
+
 import json
 import os
 from pathlib import Path
@@ -57,11 +59,11 @@ class SuggestTests(unittest.TestCase):
         scan_local_source(store, source.id)
         self.config = self.root / "settings.toml"
         self.configure()
-        self.environment = {
+        self.environment = isolated_environment({
             "PATH": os.environ["PATH"], "HOME": str(self.root),
             "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_DATA_HOME": str(self.root / "data"),
             "XDG_CACHE_HOME": str(self.root / "cache"), "CAPALITH_CONFIG": str(self.config),
-        }
+        })
 
     def configure(self, extra=""):
         self.config.write_text("[semantic]\nenabled=false\n" + extra)
@@ -135,8 +137,7 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(["call"], (self.root / "calls").read_text().splitlines())
         pid = int((self.root / "pid").read_text())
         # An adopted zombie can await its new parent's reap; it must not be running.
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        self.assertTrue(not state or state.startswith("Z"), state)
+        self.assertFalse(process_running(pid))
 
     def test_input_and_worker_output_are_bounded(self):
         self.configure("[suggestion]\nmax_input_bytes=8\n")

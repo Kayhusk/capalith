@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.helpers import process_running, set_access
+
 import contextlib
 import io
 import json
@@ -56,7 +58,9 @@ def call(body, *, timeout, **context):
     if mode == "wrong_model":
         body["model"] = "unmeasured-alias"
     if "untrust_cache" in context:
-        os.chmod(context["untrust_cache"], 0o702)
+        from pathlib import Path
+        from tests.helpers import set_access
+        set_access(Path(context["untrust_cache"]), 0o702)
     if not narrow:
         if "primary_description" in context:
             assert q["criteria"]["alpha"] == context["primary_description"]
@@ -93,11 +97,11 @@ class RankingTests(unittest.TestCase):
             record = store.discover("common", limit=1)
             calls = (root / "calls").read_bytes()
             cache = root / "cache"
-            cache.chmod(0o702)
+            set_access(cache, 0o702)
             with self.assertRaises(StoreError) as raised:
                 store.discover("common", limit=1, offset=1, view_id=record["retrieval"]["view_id"])
             self.assertIn(str(cache), str(raised.exception))
-            self.assertIn("chmod go-w", str(raised.exception))
+            self.assertIn("protected Windows ACL" if os.name == "nt" else "chmod go-w", str(raised.exception))
             self.assertEqual(calls, (root / "calls").read_bytes())
 
     def test_refused_cache_directory_warns_in_full_short_cli_and_silent_suggestion(self):
@@ -107,12 +111,12 @@ class RankingTests(unittest.TestCase):
         with self.setup_search() as (root, store, _, _):
             cache = root / "cache"
             cache.mkdir(mode=0o700)
-            cache.chmod(0o702)
+            set_access(cache, 0o702)
             record = store.discover("common")
             self.assertEqual("cache_unavailable", record["ranking"]["reason"])
             warning = record["ranking"].get("warning", "")
             self.assertIn(str(cache), warning)
-            self.assertIn("chmod go-w", warning)
+            self.assertIn("protected Windows ACL" if os.name == "nt" else "chmod go-w", warning)
             short = answer.shape(store, record, "short")
             self.assertIn(warning, short["_text"])
             self.assertFalse((root / "calls").exists())
@@ -124,7 +128,7 @@ class RankingTests(unittest.TestCase):
             self.assertEqual(0, command(["--db", str(store.path)], io.StringIO("common"), output, diagnostics))
             self.assertEqual("", output.getvalue())
             self.assertIn(str(cache), diagnostics.getvalue())
-            self.assertIn("chmod go-w", diagnostics.getvalue())
+            self.assertIn("protected Windows ACL" if os.name == "nt" else "chmod go-w", diagnostics.getvalue())
 
     def test_cache_becoming_untrusted_after_provider_response_is_also_loud(self):
         with self.setup_search() as (root, store, _, config):
@@ -155,8 +159,7 @@ class RankingTests(unittest.TestCase):
             self.assertFalse((root / "accounted").exists(), "worker must be killed before an oversized output is consumed")
             self.assertEqual({"path": "free", "reason": "provider_error"}, result["ranking"])
             pid = int((root / "pid").read_text())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            self.assertFalse(process_running(pid))
 
     def test_worker_package_parent_cannot_supply_unrelated_imports(self):
         from capalith import ranking
@@ -198,7 +201,7 @@ class RankingTests(unittest.TestCase):
             config = {"transport": "ranking_fixture:call", "context": context, "cache_dir": str(root / "cache"), "timeout_seconds": timeout}
             pointer = root / "ranking.json"
             pointer.write_text(json.dumps(config))
-            pointer.chmod(0o600)
+            set_access(pointer, 0o600)
             pythonpath = os.pathsep.join((str(root), str(Path(__file__).resolve().parents[1]), os.environ.get("PYTHONPATH", "")))
             with patch.dict(os.environ, {"CAPALITH_RANKING_CONFIG": str(pointer), "PYTHONPATH": pythonpath}):
                 yield root, Store(store.path, read_only=True), source, config
@@ -225,17 +228,18 @@ class RankingTests(unittest.TestCase):
             pointer = root / "ranking.json"
             for mode in (0o620, 0o642, 0o666):
                 with self.subTest(fileMode=mode):
-                    pointer.chmod(mode)
+                    set_access(pointer, mode)
                     self.assertEqual({"path": "free", "reason": "configuration_error"}, store.discover("common")["ranking"])
-            pointer.chmod(0o600)
-            root.chmod(0o777)
+            set_access(pointer, 0o600)
+            set_access(root, 0o777)
             try:
                 self.assertEqual({"path": "free", "reason": "configuration_error"}, store.discover("common")["ranking"])
             finally:
-                root.chmod(0o700)
+                set_access(root, 0o700)
             self.assertFalse((root / "calls").exists())
             self.assertFalse((root / "cache").exists())
 
+    @unittest.skipIf(os.name == "nt", "POSIX uid injection; native Windows ACL refusal is tested separately")
     def test_foreign_owned_config_or_directory_is_rejected_before_import(self):
         from capalith.ranking import settings, RankingUnavailable
         with self.setup_search() as (root, _, _, _):
@@ -359,8 +363,7 @@ class RankingTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 2)
             self.assertEqual({"path": "free", "reason": "provider_timeout"}, result["ranking"])
             pid = int((root / "pid").read_text())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            self.assertFalse(process_running(pid))
 
     def test_source_scope_and_priority_are_resolved_before_provider_and_sqlite_is_closed(self):
         with self.setup_search() as (root, store, first, config):

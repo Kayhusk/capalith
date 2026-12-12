@@ -80,11 +80,12 @@ class LinkErrorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()
             skills, real = self.make(temp)
-            (temp / "bad\nFORGED‮").symlink_to(real)
-            is_error, text = start(skills, temp / "bad\nFORGED‮/data")
+            name = "badFORGED‮" if os.name == "nt" else "bad\nFORGED‮"
+            (temp / name).symlink_to(real)
+            is_error, text = start(skills, temp / name / "data")
             self.assertTrue(is_error)
             self.assertEqual(1, len(text.splitlines()), text)
-            self.assertIn("bad\\x0aFORGED\\u202e", text)
+            self.assertIn("badFORGED\\u202e" if os.name == "nt" else "bad\\x0aFORGED\\u202e", text)
 
     def test_an_agent_managed_server_answers_with_the_same_sentence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -159,6 +160,7 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             input=b"", capture_output=True, cwd=PROJECT_ROOT, timeout=120,
             env={**os.environ, "XDG_DATA_HOME": str(data_home)})
 
+    @unittest.skipIf(os.name == "nt", "POSIX resource.RLIMIT_NOFILE exhaustion")
     def test_running_out_of_descriptors_is_not_called_a_link_even_when_a_later_part_is_a_link(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()
@@ -168,6 +170,7 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             result = self.child(temp, "prepare", temp / "linked-data")
             self.assertEqual(b"OSError 24\n", result.stdout, result.stderr)   # the original error, not StoreLinkRefused
 
+    @unittest.skipIf(os.name == "nt", "POSIX resource.RLIMIT_NOFILE exhaustion")
     def test_catalog_call_failure_is_not_called_a_link_when_descriptors_run_out(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()

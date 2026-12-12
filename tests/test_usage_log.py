@@ -5,6 +5,8 @@ prints from that file), and the settings. Nothing here reads a private function.
 """
 from __future__ import annotations
 
+from tests.helpers import isolated_environment, set_access
+
 import contextlib
 import json
 import os
@@ -52,13 +54,13 @@ class Workspace:
         scan_local_source(store, source.id)
         self.config = temp / "settings.toml"
         if usage == "on":
-            usage = f'[usage]\nenabled = true\ndir = "{self.folder}"\n'
+            usage = f'[usage]\nenabled = true\ndir = "{self.folder.as_posix()}"\n'
         self.config.write_text("version = 1\n" + usage + extra_settings)
-        self.config.chmod(0o600)
+        set_access(self.config, 0o600)
 
     def environment(self) -> dict[str, str]:
-        return {**os.environ, "CAPALITH_CONFIG": str(self.config), "XDG_DATA_HOME": str(self.temp / "data"),
-                "XDG_CACHE_HOME": str(self.temp / "cache"), "HOME": str(self.temp / "home")}
+        return isolated_environment({**os.environ, "CAPALITH_CONFIG": str(self.config), "XDG_DATA_HOME": str(self.temp / "data"),
+                "XDG_CACHE_HOME": str(self.temp / "cache"), "HOME": str(self.temp / "home")})
 
     def discover(self, *queries: str) -> list[bool]:
         """Run the stdio server on the catalog, send each query, return whether each answer was an error."""
@@ -121,9 +123,10 @@ class Workspace:
 
     def write_log(self, lines: list[dict]) -> None:
         self.folder.mkdir(mode=0o700, exist_ok=True)
+        set_access(self.folder, 0o700)
         log = self.folder / "usage.jsonl"
         log.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines))
-        log.chmod(0o600)
+        set_access(log, 0o600)
 
 
 @contextlib.contextmanager
@@ -131,8 +134,8 @@ def logging_to(folder: Path, retention_days: int = 30):
     """In this process, the log on and aimed at `folder`, through a user settings file."""
     with tempfile.TemporaryDirectory() as directory:
         config = Path(directory) / "settings.toml"
-        config.write_text(f'version = 1\n[usage]\nenabled = true\ndir = "{folder}"\nretention_days = {retention_days}\n')
-        config.chmod(0o600)
+        config.write_text(f'version = 1\n[usage]\nenabled = true\ndir = "{folder.as_posix()}"\nretention_days = {retention_days}\n')
+        set_access(config, 0o600)
         with patch.dict(os.environ, {"CAPALITH_CONFIG": str(config)}):
             yield
 
@@ -150,7 +153,7 @@ class UsageLogTests(unittest.TestCase):
     def test_off_by_default_and_a_search_leaves_no_trace(self) -> None:
         self.assertFalse(defaults()["usage"]["enabled"])
         with tempfile.TemporaryDirectory() as directory:
-            work = Workspace(Path(directory), usage=f'[usage]\ndir = "{Path(directory) / "usage-log"}"\n')
+            work = Workspace(Path(directory), usage=f'[usage]\ndir = "{(Path(directory) / "usage-log").as_posix()}"\n')
             self.assertEqual([False], work.discover(QUERY))
             self.assertFalse(work.folder.exists())
 
@@ -171,9 +174,27 @@ class UsageLogTests(unittest.TestCase):
             self.assertGreaterEqual(lines[0]["n"], 1)
             self.assertEqual(lines[0]["id"], lines[1]["id"], "one random id per install")
             # Owner only: the folder and the files.
-            self.assertEqual(0o700, stat.S_IMODE(work.folder.stat().st_mode))
-            for entry in work.folder.iterdir():
-                self.assertEqual(0o600, stat.S_IMODE(entry.stat().st_mode), entry.name)
+            if os.name == "nt":
+                import win32api
+                import win32con
+                import win32security
+                with win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY) as token:
+                    user = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+                allowed = (user, win32security.CreateWellKnownSid(win32security.WinLocalSystemSid),
+                           win32security.CreateWellKnownSid(win32security.WinBuiltinAdministratorsSid))
+                for entry in (work.folder, *work.folder.iterdir()):
+                    security = win32security.GetNamedSecurityInfo(str(entry), win32security.SE_FILE_OBJECT,
+                        win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION)
+                    self.assertEqual(user, security.GetSecurityDescriptorOwner())
+                    acl = security.GetSecurityDescriptorDacl()
+                    self.assertIsNotNone(acl)
+                    for index in range(acl.GetAceCount()):
+                        ace = acl.GetAce(index)
+                        self.assertIn(ace[-1], allowed, "usage data must not be granted to other accounts")
+            else:
+                self.assertEqual(0o700, stat.S_IMODE(work.folder.stat().st_mode))
+                for entry in work.folder.iterdir():
+                    self.assertEqual(0o600, stat.S_IMODE(entry.stat().st_mode), entry.name)
 
     def test_no_query_text_skill_text_path_or_account_reaches_the_folder(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -193,7 +214,7 @@ class UsageLogTests(unittest.TestCase):
     def test_skill_names_are_added_only_when_the_owner_turns_them_on(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             work = Workspace(Path(directory), usage="on")
-            work.config.write_text(f'version = 1\n[usage]\nenabled = true\nskill_names = true\ndir = "{work.folder}"\n')
+            work.config.write_text(f'version = 1\n[usage]\nenabled = true\nskill_names = true\ndir = "{work.folder.as_posix()}"\n')
             work.discover(QUERY)
             line = work.lines()[0]
             self.assertEqual(FIELDS | {"names"}, set(line))
@@ -279,8 +300,8 @@ class UsageLogTests(unittest.TestCase):
         """A drift guard: a new reason string in the source must be added to `usage.REASONS` on purpose."""
         used = set()
         for path in (PROJECT_ROOT / "capalith").glob("*.py"):
-            used |= set(re.findall(r'RankingUnavailable\("([a-z_]+)"\)', path.read_text()))
-        used |= set(re.findall(r'\blocal\("([a-z_]+)"\)', (PROJECT_ROOT / "capalith" / "store.py").read_text()))
+            used |= set(re.findall(r'RankingUnavailable\("([a-z_]+)"\)', path.read_text(encoding="utf-8")))
+        used |= set(re.findall(r'\blocal\("([a-z_]+)"\)', (PROJECT_ROOT / "capalith" / "store.py").read_text(encoding="utf-8")))
         self.assertTrue(used)
         self.assertEqual(set(), used - usage.REASONS)
 
@@ -289,8 +310,8 @@ class UsageLogTests(unittest.TestCase):
             folder = Path(directory) / "log"
             with logging_to(folder):
                 usage.record_search("discover", time.perf_counter(), result_with("not_configured"))   # makes the folder
-                import fcntl
-                holder = os.open(folder / "usage.lock", os.O_RDWR | os.O_CREAT, 0o600)
+                from capalith import filesystem as fcntl
+                holder = fcntl.open(folder / "usage.lock", os.O_RDWR | os.O_CREAT, 0o600)
                 fcntl.flock(holder, fcntl.LOCK_EX)   # someone is rewriting the log
                 log_path = folder / "usage.jsonl"   # an expired first line: a retention trim is due
                 log_path.write_text(json.dumps(entry("2020-01-01", 5), separators=(",", ":")) + "\n" + log_path.read_text())
@@ -312,8 +333,9 @@ class UsageLogTests(unittest.TestCase):
             work.write_log([entry("2020-01-01", 5)] * 3)
             old = (work.folder / "usage.jsonl").read_text()
             folder.mkdir(mode=0o700)
+            set_access(folder, 0o700)
             (folder / "usage.jsonl").write_text(old)
-            (folder / "usage.jsonl").chmod(0o600)
+            set_access(folder / "usage.jsonl", 0o600)
             with logging_to(folder):
                 before = usage.failures()
                 threads = [threading.Thread(target=lambda: [usage.record_search("discover", time.perf_counter(), result_with("not_configured"))
