@@ -399,9 +399,7 @@ def _is_link(name: str, folder_descriptor: int) -> bool:
     """Whether `name`, looked at (not followed) through the held folder, is a link; any trouble looking means no."""
     try:
         information = fs.stat(name, dir_fd=folder_descriptor, follow_symlinks=False)
-        return stat.S_ISLNK(information.st_mode) or (
-            fs.WINDOWS and bool(information.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-        )
+        return fs.is_link(information)
     except OSError:
         return False
 
@@ -859,9 +857,15 @@ class Store:
 
     def validate_local_source(self, locator: Path) -> Path:
         supplied = Path(locator)
-        if supplied.is_symlink():
-            raise StoreError(f"local source directory cannot be a symlink: {supplied}")
-        if not supplied.exists() or not supplied.is_dir():
+        try:
+            information = supplied.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            raise StoreError(
+                f"local source directory must be an existing directory: {supplied}"
+            ) from None
+        if fs.is_link(information):
+            raise StoreError(f"local source directory cannot be a symlink or reparse point: {supplied}")
+        if not stat.S_ISDIR(information.st_mode):
             raise StoreError(
                 f"local source directory must be an existing directory: {supplied}"
             )

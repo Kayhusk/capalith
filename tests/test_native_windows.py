@@ -14,6 +14,43 @@ from tests.helpers import make_skill
 
 @unittest.skipUnless(os.name == 'nt', 'native Windows filesystem and ACL semantics')
 class NativeWindowsTests(unittest.TestCase):
+    def test_owner_rights_never_make_a_foreign_owner_trusted(self):
+        from unittest.mock import patch
+        import win32security
+        import ntsecuritycon
+        from capalith import _windows
+        descriptor = win32security.SECURITY_DESCRIPTOR()
+        descriptor.SetSecurityDescriptorOwner(
+            win32security.CreateWellKnownSid(win32security.WinWorldSid), False)
+        acl = win32security.ACL()
+        acl.AddAccessAllowedAce(win32security.ACL_REVISION, ntsecuritycon.FILE_ALL_ACCESS,
+            win32security.CreateWellKnownSid(win32security.WinCreatorOwnerRightsSid))
+        descriptor.SetSecurityDescriptorDacl(1, acl, 0)
+        with patch.object(_windows, '_security', return_value=descriptor):
+            for options in ({}, {'catalog': True}, {'private': True}):
+                with self.subTest(options=options):
+                    self.assertEqual('belongs to another user', _windows.trust_issue(0, **options))
+
+    def test_stat_classifies_a_replacement_from_the_opened_handle(self):
+        from unittest.mock import patch
+        import win32file
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry, target = root / 'entry', root / 'target'
+            entry.mkdir()
+            target.mkdir()
+            native_open = win32file.CreateFile
+            def replace_before_open(*args, **kwargs):
+                if Path(args[0]) == entry:
+                    entry.rmdir()
+                    entry.symlink_to(target, target_is_directory=True)
+                return native_open(*args, **kwargs)
+            with patch('capalith._windows.win32file.CreateFile', side_effect=replace_before_open):
+                information = fs.stat(entry, follow_symlinks=False)
+            self.assertTrue(fs.is_link(information))
+            self.assertNotEqual(target.stat().st_ino, information.st_ino)
+            self.assertEqual([], list(target.iterdir()))
+
     def test_owner_rights_acl_is_trusted_but_an_added_world_write_is_refused(self):
         import win32con
         import win32security

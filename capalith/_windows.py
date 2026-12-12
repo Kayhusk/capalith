@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import errno
 import os
-import stat as stat_module
 import uuid
 from pathlib import Path
 
@@ -25,6 +24,7 @@ import ntsecuritycon
 import win32job
 
 O_DIRECTORY, O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK = (1 << 28, 1 << 27, 1 << 26, 0)
+_INSPECT = 1 << 25
 
 
 def _error(error: pywintypes.error, path=None) -> OSError:
@@ -115,9 +115,9 @@ def open(path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> i
             _private_attributes() if flags & os.O_CREAT and mode & 0o077 == 0 else None,
             disposition, native_flags, None)
         attributes = win32file.GetFileInformationByHandle(handle)[0]
-        if attributes & win32con.FILE_ATTRIBUTE_REPARSE_POINT:
+        if attributes & win32con.FILE_ATTRIBUTE_REPARSE_POINT and not flags & _INSPECT:
             raise OSError(errno.ELOOP, "reparse points are not supported", str(target))
-        if directory != bool(attributes & win32con.FILE_ATTRIBUTE_DIRECTORY):
+        if not flags & _INSPECT and directory != bool(attributes & win32con.FILE_ATTRIBUTE_DIRECTORY):
             raise OSError(errno.ENOTDIR if directory else errno.EISDIR,
                           "entry has the wrong file type", str(target))
         if flags & os.O_TRUNC:
@@ -149,12 +149,10 @@ def stat(path, *, dir_fd: int | None = None, follow_symlinks: bool = True):
     if isinstance(path, int):
         return os.fstat(path)
     target = _path(path, dir_fd)
-    information = os.stat(target, follow_symlinks=follow_symlinks)
-    if information.st_file_attributes & win32con.FILE_ATTRIBUTE_REPARSE_POINT:
-        return information
     # CPython 3.12 path stat reports birth time as ctime, while fstat reports
-    # change time. Use the same handle API on both sides of identity checks.
-    descriptor = open(target, os.O_RDONLY | (O_DIRECTORY if stat_module.S_ISDIR(information.st_mode) else 0))
+    # change time. Inspect one no-follow handle, including its reparse flag,
+    # without a separate path check that could observe a different entry.
+    descriptor = open(target, os.O_RDONLY | _INSPECT)
     try:
         return os.fstat(descriptor)
     finally:

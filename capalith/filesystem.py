@@ -7,9 +7,18 @@ byte-range locks; it never interprets POSIX mode bits as Windows permissions.
 from __future__ import annotations
 
 import os
+import stat as _stat
 
 WINDOWS = os.name == "nt"
 LOCK_SH, LOCK_EX, LOCK_NB, LOCK_UN = 1, 2, 4, 8
+
+
+def is_link(information: os.stat_result) -> bool:
+    """Include Windows junctions and other reparse points in no-follow checks."""
+    return _stat.S_ISLNK(information.st_mode) or (
+        WINDOWS and bool(information.st_file_attributes & _stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    )
+
 
 if WINDOWS:
     from capalith._windows import (

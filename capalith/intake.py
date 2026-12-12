@@ -411,8 +411,8 @@ def _discover(source_root: Path) -> _Discovery:
     descriptors: list[int] = []
     try:
         supplied_stat = os.lstat(supplied)
-        if stat.S_ISLNK(supplied_stat.st_mode):
-            raise BundleEntryError(f"local source directory cannot be a symlink: {supplied}")
+        if fs.is_link(supplied_stat):
+            raise BundleEntryError(f"local source directory cannot be a symlink or reparse point: {supplied}")
         if not stat.S_ISDIR(supplied_stat.st_mode):
             raise BundleEntryError(
                 f"local source directory must be an existing directory: {supplied}"

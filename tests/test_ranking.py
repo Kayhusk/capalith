@@ -192,6 +192,7 @@ class RankingTests(unittest.TestCase):
             # catalog in its own trusted directory so they still test fallback.
             catalog_directory = root / "catalog"
             catalog_directory.mkdir(mode=0o700)
+            set_access(catalog_directory, 0o700)
             store = Store(catalog_directory / "catalog.sqlite3")
             store.initialize()
             source = store.add_local_source(root / "source")

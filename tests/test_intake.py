@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from capalith.identity import artifact_id, hash_bundle
-from capalith.intake import ScanResult, scan_git_source, scan_local_source
+from capalith.identity import BundleEntryError, artifact_id, hash_bundle
+from capalith.intake import ScanResult, discover_bundle_roots, scan_git_source, scan_local_source
 from capalith.store import GitRevision, Store, StoreError
 from tests.helpers import current_artifact, make_skill
 
@@ -42,6 +42,27 @@ def make_git_remote(root: Path) -> tuple[Path, Path]:
 
 
 class IntakeTests(unittest.TestCase):
+    def test_source_root_links_are_refused_before_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "real"
+            bundle = make_skill(target)
+            before = hash_bundle(bundle)
+            link = root / "linked-source"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            else:
+                link.symlink_to(target, target_is_directory=True)
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            with self.assertRaises(StoreError):
+                store.add_local_source(link)
+            self.assertEqual([], store.list_sources())
+            with self.assertRaises(BundleEntryError):
+                discover_bundle_roots(link)
+            self.assertEqual(before, hash_bundle(bundle))
+
     def test_git_scan_preserves_committed_bytes_modes_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)

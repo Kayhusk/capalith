@@ -120,7 +120,7 @@ def _collect_files(
             )
             entry_path = bundle_root / entry_relative
 
-            if stat.S_ISLNK(entry_stat.st_mode):
+            if fs.is_link(entry_stat):
                 raise _entry_error(entry_path, "symbolic links are not supported")
             if stat.S_ISDIR(entry_stat.st_mode):
                 child_descriptor = fs.open(
