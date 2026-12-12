@@ -456,7 +456,7 @@ def _discover(source_root: Path) -> _Discovery:
                 bundles.append((relative, descriptor, initial_metadata))
             else:
                 for name, _encoded_name, entry_stat in entries:
-                    if name.startswith(".") or not stat.S_ISDIR(entry_stat.st_mode):
+                    if name.startswith(".") or fs.is_link(entry_stat) or not stat.S_ISDIR(entry_stat.st_mode):
                         continue
                     child = name if relative == "." else f"{relative}/{name}"
                     _encoded(child, root / child)

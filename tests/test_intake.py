@@ -42,6 +42,34 @@ def make_git_remote(root: Path) -> tuple[Path, Path]:
 
 
 class IntakeTests(unittest.TestCase):
+    def test_discovery_ignores_linked_categories_but_bundles_refuse_links(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            bundle = make_skill(source / "category", "selected")
+            outside = root / "outside"
+            foreign = make_skill(outside, "foreign")
+            before = hash_bundle(foreign)
+
+            def link_to_outside(link: Path) -> None:
+                if os.name == "nt":
+                    subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                else:
+                    link.symlink_to(outside, target_is_directory=True)
+
+            link_to_outside(source / "unrelated-category")
+            self.assertEqual((bundle,), discover_bundle_roots(source))
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            registered = store.add_local_source(source)
+            self.assertEqual(ScanResult(registered.id, 1, 0), scan_local_source(store, registered.id))
+            self.assertEqual(["category/selected"], [item["bundle_path"] for item in store.list_artifacts()])
+            link_to_outside(bundle / "linked-resource")
+            with self.assertRaises(BundleEntryError):
+                hash_bundle(bundle)
+            self.assertEqual(before, hash_bundle(foreign))
+
     def test_source_root_links_are_refused_before_resolution(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
