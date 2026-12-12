@@ -1,4 +1,4 @@
-# Local suggestion outcomes (unreleased)
+# Local suggestion outcomes (0.2.3)
 
 The existing optional usage log can also hold versioned lifecycle observations. They stay in the same owner-only usage.jsonl, under the same usage.enabled opt-in, folder, nonblocking locks and retention. There is no service, network destination, watcher or shared client store. Daily search counts ignore lifecycle rows.
 

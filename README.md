@@ -8,7 +8,7 @@
 
 **Capalith helps your coding agent find the right skill for a task.** It indexes the Agent Skills (folders with a `SKILL.md`) on your machine and answers over MCP with ranked matches and where to read them. Search runs locally; AI ranking is optional and off by default.
 
-It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software; the current source supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
+It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software. Version 0.2.3 supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
 
 Install the 0.2.3 GitHub pre-release wheel:
 
@@ -36,7 +36,7 @@ Capalith provides:
 
 Connect Capalith, then ask your agent to find a skill for a task. The server starts without a catalog or source arguments. The first search discovers supported skill directories, prepares the local catalog, and returns matches. No readiness call, database path, source IDs, separate scan command, or companion-guide installation is required. Capalith provides navigation; the agent decides when to use it and the host retains control of skill loading.
 
-The current source supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
+Version 0.2.3 supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
 
 | Platform | Python | Automated checks |
 | --- | --- | --- |
