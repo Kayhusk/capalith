@@ -4,14 +4,16 @@
 
 # Capalith
 
+<!-- mcp-name: io.github.Kayhusk/capalith -->
+
 **Capalith helps your coding agent find the right skill for a task.** It indexes the Agent Skills (folders with a `SKILL.md`) on your machine and answers over MCP with ranked matches and where to read them. Search runs locally; AI ranking is optional and off by default.
 
 It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software; the current source supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
 
-Install from a checkout of the current source:
+Install the 0.2.3 GitHub pre-release wheel:
 
 ```bash
-uv tool install --python 3.11 .
+uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.3/capalith-0.2.3-py3-none-any.whl
 ```
 
 <!-- DRAFT, show only after the first release is on PyPI: replace the code block above with `uv tool install --python 3.11 capalith` -->
@@ -44,9 +46,11 @@ The current source supports these native platforms with SQLite FTS5. Git is need
 
 [All nine CI jobs passed](https://github.com/Kayhusk/capalith/actions/runs/48923762334), including the native checks above. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. CI does not establish a person completing installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
 
-Native Windows support is unreleased. Use the current-source installation below for this platform coverage. The latest published release is [0.2.2](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2), a public pre-release that predates the Windows port; its README describes that release. Releases are distributed through GitHub, not a package registry. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
+Version 0.2.3 includes the native platform support above. Install its wheel from the [GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.3); PyPI publication is pending, so installing by package name is not available yet. The earlier [0.2.2 pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2) predates the native Windows port; its README describes that version. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
 
-### Optional task-arrival suggestions (unreleased)
+<a id="optional-task-arrival-suggestions-unreleased"></a>
+
+### Optional task-arrival suggestions (0.2.3)
 
 `capalith suggest --db /absolute/catalog.sqlite3` reads a task from standard input and prints the existing short answer only when its leading status is `exact` or `good`. Other statuses produce no output. An exact name is a name match, and strong AI signals can still be wrong; the agent decides what to read. Catalog text is labelled untrusted, and unranked redirect additions are omitted.
 
@@ -62,7 +66,9 @@ The configurable operation budget covers the child search, including ranking, an
 
 Capalith installs no hook. The host operator owns wiring, timeout, catalog selection and whether to enable this feature. Its `UserPromptSubmit` payload follows the [Claude Code](https://code.claude.com/docs/en/hooks) and [Codex](https://developers.openai.com/codex/hooks/) contracts; subprocess tests cover those payload shapes, not a live host installation. Upgrade every reader of a shared settings file before adding the new `[suggestion]` table; released versions reject it.
 
-### Optional suggestion outcomes (unreleased)
+<a id="optional-suggestion-outcomes-unreleased"></a>
+
+### Optional suggestion outcomes (0.2.3)
 
 With local usage logging enabled, a host can pass an opaque `--task-id TOKEN` to `capalith suggest` and correlate the generated hint through `capalith usage task TOKEN`. The normal hint stays plain text. The host separately records task starts, hints shown and skills opened; the review owner records its existing proof's verdict and an explicit assessment of skill fit. Capalith observes none of those external actions itself.
 
@@ -78,18 +84,18 @@ See the [event and correlation contract](docs/outcomes.md) for exact fields, rev
 
 ### Full installation
 
-Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the current source; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
+Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the GitHub pre-release wheel; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
 
 The earlier Linux installation measurement used about 300 MB of disk, plus about 100 MB when uv also installed Python: the program and libraries took 236 MB, the default model about 67 MB, and uv's Python 3.11 about 96 MB. Windows and macOS installation sizes and times have not been measured.
 
 1. Install [uv using its instructions for your operating system](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal if the installer asks you to update your PATH.
-2. Download or clone the current source of this repository and open a terminal in its root, beside `pyproject.toml`. Install that checkout:
+2. Install the 0.2.3 GitHub pre-release wheel:
 
    ```bash
-   uv tool install --python 3.11 .
+   uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.3/capalith-0.2.3-py3-none-any.whl
    ```
 
-   Python 3.12 can be selected with `--python 3.12`. This checkout contains the native Windows port; the published 0.2.2 wheel does not.
+   Python 3.12 can be selected with `--python 3.12`. This wheel includes the native Windows port. PyPI installation by package name stays pending until the first upload. To install from source instead, download or clone this version, open a terminal beside `pyproject.toml`, and run `uv tool install --python 3.11 .`.
 
 3. If uv warns that its tool folder is not on your PATH, run `uv tool update-shell` and open a new terminal ([uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/)). If a command below says "command not found", this is why.
 4. Download the search model once, then check it. `capalith-model provision` says what it will download before it starts (about 67 MB from Hugging Face) and where the files go (`$XDG_CACHE_HOME/capalith/models`, `~/.cache/capalith/models` by default); it needs the network once. Both commands print the model's path when they work.
