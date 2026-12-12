@@ -88,6 +88,9 @@ class FittingWheelTests(unittest.TestCase):
         self.assertTrue(lock.platform_fits("macosx_11_0_arm64", "macos-arm64"))
         self.assertFalse(lock.platform_fits("macosx_16_0_arm64", "macos-arm64"))
         self.assertTrue(lock.platform_fits("any", "macos-arm64"))
+        self.assertTrue(lock.platform_fits("win_amd64", "windows-x86_64"))
+        self.assertFalse(lock.platform_fits("win32", "windows-x86_64"))
+        self.assertFalse(lock.platform_fits("win_arm64", "windows-x86_64"))
 
 
 class MainTests(unittest.TestCase):
@@ -123,7 +126,7 @@ class MainTests(unittest.TestCase):
         code, output, written, texts = self.run_main("alpha==1.0\nbeta == 2.0 # valid pinned requirement\n", releases)
         self.assertEqual(0, code)
         self.assertIn("2 of 2 pins", output)
-        self.assertEqual(4, len(written))
+        self.assertEqual(6, len(written))
         for text in texts.values():
             self.assertIn(f"alpha==1.0 \\\n    --hash=sha256:{DIGEST}", text)
             self.assertIn(f"beta==2.0 \\\n    --hash=sha256:{DIGEST}", text)

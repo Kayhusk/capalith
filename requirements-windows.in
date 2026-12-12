@@ -1,0 +1,6 @@
+# Native Windows additions to the common pins in requirements.txt.
+# pywin32 is Capalith's native filesystem/ACL/locking dependency (pyproject.toml).
+# loguru and tqdm select these two extra dependencies only on Windows.
+pywin32==312
+win32-setctime==1.2.1
+colorama==0.4.6

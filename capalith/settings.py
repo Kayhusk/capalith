@@ -14,6 +14,7 @@ from functools import lru_cache, wraps
 import json
 import math
 import os
+from capalith import filesystem as fs
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -128,9 +129,9 @@ def load_settings_file(
             if issue:
                 fix = "chmod go-w {path}" if issue == "can be written by group or others" else None
                 raise _untrusted("directory", path.parent, issue, fix)
-            descriptor = os.open(
+            descriptor = fs.open(
                 path.name,
-                os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+                fs.O_RDONLY | fs.O_CLOEXEC | fs.O_NOFOLLOW | fs.O_NONBLOCK,
                 dir_fd=parent,
             )
         finally:
@@ -141,9 +142,13 @@ def load_settings_file(
                 raise _untrusted("file", path, "is not a plain file", None)
             if info.st_nlink != 1:
                 raise _untrusted("file", path, "has more than one hard link", None)
-            if info.st_uid != os.geteuid():
+            if fs.WINDOWS:
+                issue = fs.trust_issue(stream.fileno())
+                if issue:
+                    raise _untrusted("file", path, issue, None)
+            elif info.st_uid != os.geteuid():
                 raise _untrusted("file", path, "belongs to another user", None)
-            if info.st_mode & 0o022:
+            if not fs.WINDOWS and info.st_mode & 0o022:
                 raise _untrusted("file", path, "can be written by group or others", "chmod go-w {path}")
             raw = stream.read(65536 + 1)
         if len(raw) > 65536:

@@ -13,9 +13,9 @@ line that did not land is counted (`failures()`).
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
+from capalith import filesystem as fs
 import re
 import secrets
 import threading
@@ -87,16 +87,18 @@ def _open_folder(directory: Path, *, create: bool) -> int:
     It must be the user's own and closed to group and others."""
     descriptor = Store(directory / LOG_NAME)._open_parent(create=create)
     information = os.fstat(descriptor)
-    if information.st_uid != os.getuid() or information.st_mode & 0o077:
+    untrusted = fs.trust_issue(descriptor, private=True) if fs.WINDOWS else (
+        information.st_uid != os.getuid() or information.st_mode & 0o077)
+    if untrusted:
         os.close(descriptor)
         raise PermissionError("usage folder is not private to its owner")
     return descriptor
 
 
 def _open(name: str, flags: int, folder_descriptor: int) -> int:
-    if flags & os.O_CREAT and not flags & os.O_EXCL:   # created if absent, maybe by two servers at once: see open_or_create
-        return open_or_create(name, flags & ~os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600, dir_fd=folder_descriptor)
-    return os.open(name, flags | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600, dir_fd=folder_descriptor)
+    if flags & fs.O_CREAT and not flags & fs.O_EXCL:   # created if absent, maybe by two servers at once: see open_or_create
+        return open_or_create(name, flags & ~fs.O_CREAT | fs.O_CLOEXEC | fs.O_NOFOLLOW, 0o600, dir_fd=folder_descriptor)
+    return fs.open(name, flags | fs.O_CLOEXEC | fs.O_NOFOLLOW, 0o600, dir_fd=folder_descriptor)
 
 
 def _install_id(directory: Path, folder_descriptor: int) -> str:
@@ -105,11 +107,11 @@ def _install_id(directory: Path, folder_descriptor: int) -> str:
     if known:
         return known
     try:
-        with os.fdopen(_open(ID_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL, folder_descriptor), "w") as handle:
+        with os.fdopen(_open(ID_NAME, fs.O_WRONLY | fs.O_CREAT | fs.O_EXCL, folder_descriptor), "w") as handle:
             handle.write(secrets.token_hex(8) + "\n")
     except FileExistsError:
         pass
-    with os.fdopen(_open(ID_NAME, os.O_RDONLY, folder_descriptor)) as handle:
+    with os.fdopen(_open(ID_NAME, fs.O_RDONLY, folder_descriptor)) as handle:
         value = handle.read().strip()
     if not _ID.fullmatch(value):
         raise ValueError("install id is not valid")
@@ -121,7 +123,7 @@ def _trim(folder_descriptor: int, days: int, now: datetime) -> None:
     """Remove the lines older than the retention, only when the oldest line is already too old, and only when nobody else
     holds the lock: a busy lock skips the trim (the next write tries again)."""
     try:
-        reader = _open(LOG_NAME, os.O_RDONLY, folder_descriptor)
+        reader = _open(LOG_NAME, fs.O_RDONLY, folder_descriptor)
     except FileNotFoundError:
         return
     with os.fdopen(reader, "rb") as handle:
@@ -130,19 +132,19 @@ def _trim(folder_descriptor: int, days: int, now: datetime) -> None:
     cutoff = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     if first is not None and first.group(1) >= cutoff:
         return
-    lock = _open(LOCK_NAME, os.O_RDWR | os.O_CREAT, folder_descriptor)
+    lock = _open(LOCK_NAME, fs.O_RDWR | fs.O_CREAT, folder_descriptor)
     try:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fs.flock(lock, fs.LOCK_EX | fs.LOCK_NB)
         except BlockingIOError:
             return
-        with os.fdopen(_open(LOG_NAME, os.O_RDONLY, folder_descriptor), "rb") as handle:
+        with os.fdopen(_open(LOG_NAME, fs.O_RDONLY, folder_descriptor), "rb") as handle:
             kept = [line for line in handle.read().decode("utf-8", "replace").splitlines()
                     if (found := _TIME.search(line[:160])) and found.group(1) >= cutoff]
         temporary = f"{LOG_NAME}.{os.getpid()}.tmp"
-        with os.fdopen(_open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, folder_descriptor), "w") as handle:
+        with os.fdopen(_open(temporary, fs.O_WRONLY | fs.O_CREAT | fs.O_TRUNC, folder_descriptor), "w") as handle:
             handle.write("".join(line + "\n" for line in kept))
-        os.replace(temporary, LOG_NAME, src_dir_fd=folder_descriptor, dst_dir_fd=folder_descriptor)
+        fs.replace(temporary, LOG_NAME, src_dir_fd=folder_descriptor, dst_dir_fd=folder_descriptor)
     finally:
         os.close(lock)
 
@@ -150,10 +152,10 @@ def _trim(folder_descriptor: int, days: int, now: datetime) -> None:
 def _append(folder_descriptor: int, data: bytes) -> None:
     """One short write in append mode, under a shared lock taken before the log is opened, so a trim (exclusive) can
     never replace the file between the open and the write. A trim in progress means this line is dropped, not waited for."""
-    lock = _open(LOCK_NAME, os.O_RDWR | os.O_CREAT, folder_descriptor)
+    lock = _open(LOCK_NAME, fs.O_RDWR | fs.O_CREAT, folder_descriptor)
     try:
-        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        descriptor = _open(LOG_NAME, os.O_WRONLY | os.O_APPEND | os.O_CREAT, folder_descriptor)
+        fs.flock(lock, fs.LOCK_SH | fs.LOCK_NB)
+        descriptor = _open(LOG_NAME, fs.O_WRONLY | fs.O_APPEND | fs.O_CREAT, folder_descriptor)
         try:
             if os.write(descriptor, data) != len(data):
                 raise OSError("short write")
@@ -260,7 +262,7 @@ def read_records():
         return
     try:
         try:
-            reader = _open(LOG_NAME, os.O_RDONLY, descriptor)
+            reader = _open(LOG_NAME, fs.O_RDONLY, descriptor)
         except FileNotFoundError:
             return
     finally:
@@ -296,7 +298,7 @@ def summarize(directory: Path | None = None) -> dict[str, Any]:
     except FileNotFoundError:
         descriptor = None
     try:
-        reader = _open(LOG_NAME, os.O_RDONLY, descriptor) if descriptor is not None else None
+        reader = _open(LOG_NAME, fs.O_RDONLY, descriptor) if descriptor is not None else None
     except FileNotFoundError:
         reader = None
     finally:

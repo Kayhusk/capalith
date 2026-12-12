@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from capalith import filesystem as fs
 import re
 import stat
 from collections import Counter
@@ -22,8 +23,8 @@ _RELATIONSHIP_KEYS = {
     "capalith.conflicts": "conflicts",
     "capalith.supersedes": "supersedes",
 }
-_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
-_FILE_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW
+_DIRECTORY_FLAGS = fs.O_RDONLY | fs.O_DIRECTORY | fs.O_CLOEXEC | fs.O_NOFOLLOW
+_FILE_FLAGS = fs.O_RDONLY | fs.O_NONBLOCK | fs.O_CLOEXEC | fs.O_NOFOLLOW
 
 
 class CatalogError(Exception):
@@ -676,10 +677,10 @@ def _read_manifest_file(bundle_descriptor: int, file: FileRecord) -> bytes:
     try:
         parts = file.path.split("/")
         for part in parts[:-1]:
-            parent = os.open(part, _DIRECTORY_FLAGS, dir_fd=parent)
+            parent = fs.open(part, _DIRECTORY_FLAGS, dir_fd=parent)
             descriptors.append(parent)
-        before = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
-        descriptor = os.open(parts[-1], _FILE_FLAGS, dir_fd=parent)
+        before = fs.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+        descriptor = fs.open(parts[-1], _FILE_FLAGS, dir_fd=parent)
         descriptors.append(descriptor)
         opened = os.fstat(descriptor)
         if not stat.S_ISREG(opened.st_mode):
@@ -691,7 +692,7 @@ def _read_manifest_file(bundle_descriptor: int, file: FileRecord) -> bytes:
                 break
             chunks.append(chunk)
         after = os.fstat(descriptor)
-        final = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+        final = fs.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
         content = b"".join(chunks)
         if (
             _metadata(before) != _metadata(opened)

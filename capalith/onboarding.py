@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
+from capalith import filesystem as fs
 import stat
 from pathlib import Path
 from typing import Sequence
@@ -49,7 +49,7 @@ def discover_sources(
         # Read only skill-location settings, never credentials or other profiles.
         parent = Store(hermes_config)._open_parent()
         try:
-            descriptor = os.open(hermes_config.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+            descriptor = fs.open(hermes_config.name, fs.O_RDONLY | fs.O_NOFOLLOW | fs.O_NONBLOCK,
                                  dir_fd=parent)
         finally:
             os.close(parent)
@@ -161,14 +161,14 @@ def prepare_catalog(
         # Two servers starting together both create this file; see open_or_create for why a plain O_CREAT is not enough on macOS.
         descriptor = open_or_create(
             database.with_suffix(".lock").name,
-            os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600,
+            fs.O_RDWR | fs.O_CLOEXEC | fs.O_NOFOLLOW, 0o600,
             dir_fd=parent_descriptor,
         )
     finally:
         os.close(parent_descriptor)
     try:
         # The same selected sources share a catalog across clients, not profiles.
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        fs.flock(descriptor, fs.LOCK_EX)
         store.initialize()
         existing = store.list_sources()
         registered = {(s.kind, s.locator, s.requested_ref): s for s in existing}

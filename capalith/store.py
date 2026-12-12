@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
-import grp
 import json
 import math
 import os
+from capalith import filesystem as fs
+if not fs.WINDOWS:
+    import grp
+    import pwd
 import posixpath
-import pwd
 import re
 import errno
 import sqlite3
@@ -52,7 +54,7 @@ _RELATIONSHIP_TYPES = (
     "supersedes",
 )
 _RRF_RANK_CONSTANT = defaults()["search"]["rrf_k"]
-_DIRECTORY_OPEN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
+_DIRECTORY_OPEN_FLAGS = fs.O_RDONLY | fs.O_DIRECTORY | fs.O_CLOEXEC | fs.O_NOFOLLOW
 
 _SCHEMA = (
     """CREATE TABLE sources(
@@ -356,6 +358,8 @@ def directory_trust_issue(descriptor: int, *, catalog: bool = False) -> str | No
     private group; settings remain caller-owned with no group/other writes.
     A sticky bit never excuses other-writability.
     """
+    if fs.WINDOWS:
+        return fs.trust_issue(descriptor, catalog=catalog)
     directory = os.fstat(descriptor)
     if directory.st_uid != os.geteuid() and not (catalog and directory.st_uid == 0):
         return "belongs to another user"
@@ -393,7 +397,7 @@ class StoreLinkRefused(StoreError):
 def _is_link(name: str, folder_descriptor: int) -> bool:
     """Whether `name`, looked at (not followed) through the held folder, is a link; any trouble looking means no."""
     try:
-        return stat.S_ISLNK(os.stat(name, dir_fd=folder_descriptor, follow_symlinks=False).st_mode)
+        return stat.S_ISLNK(fs.stat(name, dir_fd=folder_descriptor, follow_symlinks=False).st_mode)
     except OSError:
         return False
 
@@ -420,11 +424,11 @@ def open_or_create(name: str, flags: int, mode: int, *, dir_fd: int) -> int:
     """
     for _ in range(3):
         try:
-            return os.open(name, flags | os.O_CREAT | os.O_EXCL, mode, dir_fd=dir_fd)
+            return fs.open(name, flags | fs.O_CREAT | fs.O_EXCL, mode, dir_fd=dir_fd)
         except FileExistsError:
             pass
         try:
-            return os.open(name, flags, dir_fd=dir_fd)
+            return fs.open(name, flags, dir_fd=dir_fd)
         except FileNotFoundError:
             continue
     raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
@@ -530,7 +534,7 @@ def _macos_folder_path(descriptor: int) -> str:
 
 
 # The one call that differs on macOS; tests answer it from /proc to run the macOS branch on Linux.
-_folder_path = _macos_folder_path
+_folder_path = (lambda descriptor: str(fs.descriptor_path(descriptor))) if fs.WINDOWS else _macos_folder_path
 
 
 def _confirm_folder(folder: str, parent_descriptor: int) -> None:
@@ -550,7 +554,7 @@ def _confirm_folder(folder: str, parent_descriptor: int) -> None:
     shared-memory files SQLite opens later by the same path.
     """
     held = os.fstat(parent_descriptor)
-    now = os.stat(folder)
+    now = fs.stat(folder)
     if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino) or _folder_path(parent_descriptor) != folder:
         raise StoreError("database folder changed while being opened")
 
@@ -658,6 +662,11 @@ def _search_connection(store: Store):
         finally:
             if session.connection.in_transaction:
                 session.connection.execute("ROLLBACK")
+            if fs.WINDOWS:
+                # Native directory handles pin names against replacement. Do not
+                # keep those handles after a request or prevent temp/source cleanup.
+                session.connection.close()
+                _search_sessions.pop(key, None)
             if session.sizing_pending:
                 session.byte_size = _prepared_size(session.prepared, set())
                 session.sizing_pending = False
@@ -727,16 +736,16 @@ class Store:
         os.close(self._open_parent(create=True))
 
     def _open_parent(self, *, create: bool = False, trusted: bool = False) -> int:
-        descriptor = os.open("/", _DIRECTORY_OPEN_FLAGS)
+        descriptor = fs.open(self.path.anchor, _DIRECTORY_OPEN_FLAGS)
         try:
             for depth, part in enumerate(self.path.parent.parts[1:], start=2):
                 if create:
                     try:
-                        os.mkdir(part, mode=0o700, dir_fd=descriptor)
+                        fs.mkdir(part, mode=0o700, dir_fd=descriptor)
                     except FileExistsError:
                         pass
                 try:
-                    child = os.open(
+                    child = fs.open(
                         part,
                         _DIRECTORY_OPEN_FLAGS,
                         dir_fd=descriptor,
@@ -755,7 +764,7 @@ class Store:
                 if issue:
                     raise StoreDirectoryUntrusted(
                         self.path.parent, issue,
-                        owned_by_caller=os.fstat(descriptor).st_uid == os.geteuid(),
+                        owned_by_caller=fs.owned_by_caller(descriptor) if fs.WINDOWS else os.fstat(descriptor).st_uid == os.geteuid(),
                     )
             return descriptor
         except BaseException:
@@ -769,19 +778,19 @@ class Store:
         try:
             parent_descriptor = self._open_parent(trusted=True)
             if self.read_only:
-                database_descriptor = os.open(
-                    self.path.name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600, dir_fd=parent_descriptor)
+                database_descriptor = fs.open(
+                    self.path.name, fs.O_RDONLY | fs.O_CLOEXEC | fs.O_NOFOLLOW, 0o600, dir_fd=parent_descriptor)
             else:   # created if absent: two processes may do that together (see open_or_create)
                 database_descriptor = open_or_create(
-                    self.path.name, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600, dir_fd=parent_descriptor)
+                    self.path.name, fs.O_RDWR | fs.O_CLOEXEC | fs.O_NOFOLLOW, 0o600, dir_fd=parent_descriptor)
             database_stat = os.fstat(database_descriptor)
             if database_stat.st_nlink > 1:
                 raise StoreError("database file cannot have multiple hard links")
-            by_path = _is_macos()
+            by_path = _is_macos() or fs.WINDOWS
             folder = _folder_path(parent_descriptor) if by_path else f"/proc/self/fd/{parent_descriptor}"
             target = f"{folder}/{self.path.name}"
             if self.read_only:
-                target = f"file:{quote(target, safe='/')}?mode=ro"
+                target = f"{Path(target).as_uri()}?mode=ro" if fs.WINDOWS else f"file:{quote(target, safe='/')}?mode=ro"
             connection = sqlite3.connect(
                 target,
                 uri=self.read_only,
@@ -796,7 +805,7 @@ class Store:
                 final_database_stat = os.fstat(database_descriptor)
                 if final_database_stat.st_nlink > 1:
                     raise StoreError("database file cannot have multiple hard links")
-                path_stat = os.stat(
+                path_stat = fs.stat(
                     self.path.name,
                     dir_fd=parent_descriptor,
                     follow_symlinks=False,
