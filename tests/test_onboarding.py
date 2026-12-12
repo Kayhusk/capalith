@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import fcntl
+from capalith import filesystem as fcntl
 import os
 import subprocess
 import sys

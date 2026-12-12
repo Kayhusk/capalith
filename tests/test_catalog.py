@@ -1,4 +1,5 @@
 import os
+from capalith import filesystem as fs
 import sqlite3
 from contextlib import closing
 import struct
@@ -41,7 +42,7 @@ def make_catalog_skill(
 
 def catalog_observation(bundle: Path):
     manifest = hash_bundle(bundle)
-    descriptor = os.open(bundle, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    descriptor = fs.open(bundle, fs.O_RDONLY | fs.O_DIRECTORY | fs.O_NOFOLLOW)
     try:
         return extract_catalog(descriptor, manifest)
     finally:
@@ -827,7 +828,7 @@ class CatalogTests(unittest.TestCase):
             )
             manifest = hash_bundle(bundle)
             skill.write_text("changed after hashing\n", encoding="utf-8")
-            descriptor = os.open(bundle, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            descriptor = fs.open(bundle, fs.O_RDONLY | fs.O_DIRECTORY | fs.O_NOFOLLOW)
             try:
                 with self.assertRaises(CatalogError):
                     extract_catalog(descriptor, manifest)

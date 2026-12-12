@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
+from capalith import filesystem as fcntl
 import os
 from pathlib import Path
 import tempfile

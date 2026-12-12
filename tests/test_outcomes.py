@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import concurrent.futures
 from datetime import datetime, timedelta, timezone
-import fcntl
+from capalith import filesystem as fcntl
 import hashlib
 import json
 import os

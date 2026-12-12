@@ -178,7 +178,7 @@ class OtherFailuresAreNotLinkRefusals(unittest.TestCase):
             self.assertTrue(is_error)
             self.assertEqual(CATALOG_SETUP_MESSAGE, text)
 
-    @unittest.skipIf(os.geteuid() == 0, "root is not refused by folder permissions")
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0, "POSIX non-root folder permissions")
     def test_permission_denied_before_a_link_is_not_called_a_link(self):
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory).resolve()
