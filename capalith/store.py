@@ -863,6 +863,10 @@ class Store:
             raise StoreError(
                 f"local source directory must be an existing directory: {supplied}"
             ) from None
+        except PermissionError:
+            raise StoreError(
+                f"could not inspect local source directory: {supplied}"
+            ) from None
         if fs.is_link(information):
             raise StoreError(f"local source directory cannot be a symlink or reparse point: {supplied}")
         if not stat.S_ISDIR(information.st_mode):

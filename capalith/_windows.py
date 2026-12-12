@@ -98,7 +98,7 @@ def _path(path, descriptor: int | None):
 def open(path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
     target = _path(path, dir_fd)
     directory = bool(flags & O_DIRECTORY)
-    access = win32con.GENERIC_READ
+    access = ntsecuritycon.FILE_READ_ATTRIBUTES if flags & _INSPECT else win32con.GENERIC_READ
     if not directory and flags & (os.O_WRONLY | os.O_RDWR):
         access = (win32con.GENERIC_READ if flags & os.O_RDWR else 0) | win32con.GENERIC_WRITE
     if flags & os.O_APPEND:
