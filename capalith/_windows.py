@@ -204,13 +204,18 @@ def trust_issue(descriptor: int, *, catalog: bool = False, private: bool = False
               | ntsecuritycon.FILE_WRITE_ATTRIBUTES | ntsecuritycon.FILE_DELETE_CHILD | win32con.DELETE
               | win32con.WRITE_DAC | win32con.WRITE_OWNER | win32con.GENERIC_WRITE | win32con.GENERIC_ALL)
     rights = writes | (ntsecuritycon.FILE_READ_DATA | win32con.GENERIC_READ if private else 0)
+    creator_owner = win32security.CreateWellKnownSid(win32security.WinCreatorOwnerSid)
     for index in range(acl.GetAceCount()):
         ace = acl.GetAce(index)
         kind, flags = ace[0]
-        if flags & win32con.INHERIT_ONLY_ACE or kind == win32security.ACCESS_DENIED_ACE_TYPE:
+        if kind == win32security.ACCESS_DENIED_ACE_TYPE:
             continue
         if kind != win32security.ACCESS_ALLOWED_ACE_TYPE:
             return "has unsupported access-control entries"
+        # CREATOR_OWNER maps to the creator of each new child, not a foreign
+        # account. Other inherit-only grants can expose SQLite journals/WAL.
+        if flags & win32con.INHERIT_ONLY_ACE and ace[-1] == creator_owner:
+            continue
         if ace[-1] not in trusted and ace[1] & rights:
             return "can be accessed by other accounts" if private else "can be written by other accounts"
     return None

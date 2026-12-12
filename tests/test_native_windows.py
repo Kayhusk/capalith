@@ -14,6 +14,43 @@ from tests.helpers import make_skill
 
 @unittest.skipUnless(os.name == 'nt', 'native Windows filesystem and ACL semantics')
 class NativeWindowsTests(unittest.TestCase):
+    def test_inherit_only_world_write_is_refused_before_catalog_creation(self):
+        import win32con
+        import win32security
+        import ntsecuritycon
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / 'catalogs'
+            fs.mkdir(folder, 0o700)
+            descriptor = win32security.GetFileSecurity(str(folder), win32security.DACL_SECURITY_INFORMATION)
+            acl = descriptor.GetSecurityDescriptorDacl()
+            inheritance = win32con.INHERIT_ONLY_ACE | win32con.OBJECT_INHERIT_ACE | win32con.CONTAINER_INHERIT_ACE
+            acl.AddAccessAllowedAceEx(win32security.ACL_REVISION, inheritance,
+                ntsecuritycon.FILE_ALL_ACCESS,
+                win32security.CreateWellKnownSid(win32security.WinCreatorOwnerSid))
+            def apply():
+                descriptor.SetSecurityDescriptorDacl(1, acl, 0)
+                win32security.SetFileSecurity(str(folder), win32security.DACL_SECURITY_INFORMATION, descriptor)
+            apply()
+            # Legitimate creator-owner inheritance remains usable.
+            Store(folder / 'before.sqlite3').initialize()
+            world = win32security.CreateWellKnownSid(win32security.WinWorldSid)
+            acl.AddAccessAllowedAceEx(win32security.ACL_REVISION, inheritance,
+                ntsecuritycon.FILE_GENERIC_WRITE, world)
+            apply()
+            # Prove this parent-only entry becomes an effective child grant.
+            child = folder / 'inheritance-probe.txt'
+            child.write_bytes(b'synthetic ACL fixture')
+            child_acl = win32security.GetFileSecurity(str(child),
+                win32security.DACL_SECURITY_INFORMATION).GetSecurityDescriptorDacl()
+            self.assertTrue(any(ace[-1] == world and ace[1] & ntsecuritycon.FILE_WRITE_DATA
+                and not ace[0][1] & win32con.INHERIT_ONLY_ACE
+                for ace in (child_acl.GetAce(i) for i in range(child_acl.GetAceCount()))))
+            with self.assertRaises(StoreError):
+                Store(folder / 'blocked.sqlite3').initialize()
+            self.assertFalse((folder / 'blocked.sqlite3').exists())
+            self.assertFalse((folder / 'blocked.sqlite3-wal').exists())
+            self.assertFalse((folder / 'blocked.sqlite3-journal').exists())
+
     def test_owner_rights_never_make_a_foreign_owner_trusted(self):
         from unittest.mock import patch
         import win32security
