@@ -167,14 +167,22 @@ class PreparationEdges(unittest.TestCase):
         async def exercise():
             handler = self.handler(prepare)
             task = asyncio.create_task(self.call(handler))
-            self.assertTrue(await anyio.to_thread.run_sync(entered.wait, 2))
-            task.cancel()
             try:
+                self.assertTrue(await anyio.to_thread.run_sync(entered.wait, 2))
+                task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
+                result = await self.call(handler)
+                self.assertTrue(result.is_error)
+                self.assertTrue(result.content[0].text.startswith("catalog_setup_cancelled:"))
             finally:
                 release.set()
-            self.assertTrue(await anyio.to_thread.run_sync(finished.wait, 2))
+                # A hard task cancel does not stop its synchronous worker.
+                # Drain it before fixture cleanup, even when an assertion fails.
+                if not task.done():
+                    await task
+                if entered.is_set():
+                    await anyio.to_thread.run_sync(finished.wait)
             for _ in range(3):
                 result = await self.call(handler)
                 self.assertTrue(result.is_error)
