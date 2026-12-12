@@ -29,9 +29,12 @@ EXPECTED_CLASSIFIERS = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
 ]
 
 
@@ -44,7 +47,7 @@ class MetadataTests(unittest.TestCase):
         classifiers = project()["classifiers"]
         self.assertNotIn("Private :: Do Not Upload", classifiers)
         self.assertEqual([c for c in classifiers if c.startswith("Private")], [])
-        self.assertEqual(EXPECTED_CLASSIFIERS, classifiers)          # Linux and Python 3.11 only: what CI and the README support
+        self.assertEqual(EXPECTED_CLASSIFIERS, classifiers)          # Native platform and Python claims proven in CI and documented in README.
         self.assertFalse([c for c in classifiers if c.startswith("License ::")], "the license is the SPDX expression")
         self.assertEqual("MIT", project()["license"])
 

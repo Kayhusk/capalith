@@ -6,12 +6,12 @@
 
 **Capalith helps your coding agent find the right skill for a task.** It indexes the Agent Skills (folders with a `SKILL.md`) on your machine and answers over MCP with ranked matches and where to read them. Search runs locally; AI ranking is optional and off by default.
 
-It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software; Linux x86_64 with Python 3.11 is the supported platform.
+It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software; the current source supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
 
-Install:
+Install from a checkout of the current source:
 
 ```bash
-uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.2/capalith-0.2.2-py3-none-any.whl
+uv tool install --python 3.11 .
 ```
 
 <!-- DRAFT, show only after the first release is on PyPI: replace the code block above with `uv tool install --python 3.11 capalith` -->
@@ -34,7 +34,17 @@ Capalith provides:
 
 Connect Capalith, then ask your agent to find a skill for a task. The server starts without a catalog or source arguments. The first search discovers supported skill directories, prepares the local catalog, and returns matches. No readiness call, database path, source IDs, separate scan command, or companion-guide installation is required. Capalith provides navigation; the agent decides when to use it and the host retains control of skill loading.
 
-Supported: Linux on x86_64 with Python 3.11 and SQLite FTS5. Git is needed only for Git sources. Releases are distributed through GitHub, not a package registry. The latest release is [0.2.2](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2), a public pre-release, and its README is at that tag; earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases), and 0.1.4, 0.1.5 and 0.2.0 were never published (the [changelog](CHANGELOG.md) includes them in 0.2.1). macOS on Apple silicon is not supported yet. GitHub's macOS arm64 runner runs the whole test suite with Python 3.11 and 3.12 on every change. That does not cover a person following these steps on a Mac, the model download, an agent connection or Intel Macs, so none of them is claimed.
+The current source supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
+
+| Platform | Python | Automated checks |
+| --- | --- | --- |
+| Linux x86_64 | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
+| macOS arm64, Apple silicon | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
+| Windows x86_64, native | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
+
+[All nine CI jobs passed](https://github.com/Kayhusk/capalith/actions/runs/48923762334), including the native checks above. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. CI does not establish a person completing installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
+
+Native Windows support is unreleased. Use the current-source installation below for this platform coverage. The latest published release is [0.2.2](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2), a public pre-release that predates the Windows port; its README describes that release. Releases are distributed through GitHub, not a package registry. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
 
 ### Optional task-arrival suggestions (unreleased)
 
@@ -68,16 +78,18 @@ See the [event and correlation contract](docs/outcomes.md) for exact fields, rev
 
 ### Full installation
 
-Linux on x86_64 with Python 3.11 (uv fetches it for you). The test suite passes in CI on WSL2; a real Windows host is untested and unsupported. If you use WSL2, keep your skill folders and Capalith's files on the Linux side of WSL2. Plan for about 300 MB of disk, plus about 100 MB if uv also installs Python for you: on a test machine the program and its libraries took 236 MB, the default search model about 67 MB, and uv's Python 3.11 about 96 MB (`du` of its folder on a clean home).
+Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the current source; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you don't have it: `curl -LsSf https://astral.sh/uv/install.sh | sh` (it prints how to put uv on your PATH; open a new terminal afterwards, or run what it prints)
-2. Install Capalith from its release wheel:
+The earlier Linux installation measurement used about 300 MB of disk, plus about 100 MB when uv also installed Python: the program and libraries took 236 MB, the default model about 67 MB, and uv's Python 3.11 about 96 MB. Windows and macOS installation sizes and times have not been measured.
+
+1. Install [uv using its instructions for your operating system](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal if the installer asks you to update your PATH.
+2. Download or clone the current source of this repository and open a terminal in its root, beside `pyproject.toml`. Install that checkout:
 
    ```bash
-   uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.2/capalith-0.2.2-py3-none-any.whl
+   uv tool install --python 3.11 .
    ```
 
-   To install a checkout of this repository instead (for example to try a change of your own), run `uv tool install --python 3.11 .` in it.
+   Python 3.12 can be selected with `--python 3.12`. This checkout contains the native Windows port; the published 0.2.2 wheel does not.
 
 3. If uv warns that its tool folder is not on your PATH, run `uv tool update-shell` and open a new terminal ([uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/)). If a command below says "command not found", this is why.
 4. Download the search model once, then check it. `capalith-model provision` says what it will download before it starts (about 67 MB from Hugging Face) and where the files go (`$XDG_CACHE_HOME/capalith/models`, `~/.cache/capalith/models` by default); it needs the network once. Both commands print the model's path when they work.
@@ -87,13 +99,13 @@ Linux on x86_64 with Python 3.11 (uv fetches it for you). The test suite passes 
    capalith-model verify
    ```
 
-On a test machine the install took about 40 seconds and the model download about 10.
+On the earlier Linux test machine the install took about 40 seconds and the model download about 10.
 
 To see which version a command runs, use `capalith --version`, `capalith-mcp --version` or `capalith-model --version`: each prints its own name and the installed version and exits 0. 0.1.3 does not have the flag; its three commands exit 2.
 
 This installs the CLI, MCP server, bundled guidance, and semantic-search dependencies in an isolated environment. Provisioning downloads and verifies the pinned local model once. Indexing and the free search path then run locally. Enable AI ranking with your own TypeSafe key or a host-managed transport; otherwise the free ranking answers. See [ranking configuration and data flow](docs/ranking.md). The full install includes every shipped capability; there are no optional feature extras. SQLite BM25 remains the fallback if the local model is unavailable, not a reduced installation tier.
 
-In an existing Python environment, `python3 -m pip install .` installs the same package. Do not install Capalith's dependencies into an agent host's own environment.
+In an existing isolated Python 3.11 or 3.12 environment, `python -m pip install .` installs the same package. Do not install Capalith's dependencies into an agent host's own environment.
 
 To rebuild a reviewed development wheel with matching bytes, use the [declared backend and fixed-timestamp recipe](docs/building.md). Its scoped check distinguishes archive timestamps from changed product files; no shared installation or release is performed by that recipe.
 
@@ -120,9 +132,9 @@ Clients that use `mcpServers` accept this form; other clients expose the same co
 }
 ```
 
-Use the absolute executable path returned by `command -v capalith-mcp` if the client does not inherit your shell's `PATH`. Capalith owns catalog setup. Your client owns connecting the server and exposing its tools. After connecting, ask the agent to find a skill for a task.
+Use an absolute executable path if the client does not inherit your shell's `PATH`. On Linux and macOS, `command -v capalith-mcp` returns it. On Windows, `uv tool dir --bin` shows the directory containing `capalith-mcp.exe`. Capalith owns catalog setup. Your client owns connecting the server and exposing its tools. After connecting, ask the agent to find a skill for a task.
 
-Hermes filters subprocess environment variables. Preserve its current profile in the same native connection operation:
+Hermes filters subprocess environment variables. This POSIX shell example preserves its current profile in the same native connection operation:
 
 ```bash
 PROFILE=default
@@ -208,7 +220,7 @@ Check `retrieval.method` on a free search result: `sqlite_fts5_bm25_local_semant
 
 Measure model provisioning, first catalog preparation, the first query and repeated queries separately. A warm search does not include first-use setup, and a successful local setup does not establish ranking quality. Compare the same queries and expected skills before and after changing readiness or sources.
 
-A server that has not searched for five minutes drops the search model from memory and loads it again, from the files already on disk, at its next search. `semantic.idle_release_seconds` sets the wait (`0` keeps the model); the first search after a release took about 0.14 to 0.16 s against about 0.04 s warm on our 174-skill catalog, and results are unchanged. What we measured, and its limits (one machine, a few runs, Linux only), is in [the settings page](docs/settings.md#releasing-the-search-model-when-idle).
+A server that has not searched for five minutes drops the search model from memory and loads it again, from the files already on disk, at its next search. `semantic.idle_release_seconds` sets the wait (`0` keeps the model); the first search after a release took about 0.14 to 0.16 s against about 0.04 s warm on our 174-skill catalog, and results are unchanged. The measurements cover a few runs on one Linux machine; their limits are in [the settings page](docs/settings.md#releasing-the-search-model-when-idle).
 
 ### Select the host's actual skill roots
 
@@ -281,14 +293,22 @@ The server supplies the companion skill as MCP initialization instructions. It a
 
 ## Development setup
 
-`requirements.txt` pins all dependencies used by the test suite, including MCP and `fastembed`, for CPython 3.11 on Linux x86_64. SQLite must include FTS5.
+The hash locks pin the test dependencies, including MCP and `fastembed`, for each CI interpreter and platform. SQLite must include FTS5.
+
+| Platform | Python 3.11 lock | Python 3.12 lock |
+| --- | --- | --- |
+| Linux x86_64 | `requirements.txt` | `requirements-linux-py312.txt` |
+| macOS arm64 | `requirements-macos-arm64-py311.txt` | `requirements-macos-arm64-py312.txt` |
+| Windows x86_64 | `requirements-windows-py311.txt` | `requirements-windows-py312.txt` |
+
+In an isolated Python environment, install the matching lock. This example uses Linux Python 3.11; substitute the lock from the table for your environment:
 
 ```bash
-python3 -m pip install --require-hashes -r requirements.txt
-PYTHONWARNINGS=error python3 -m unittest discover -s tests -v
+python -m pip install --require-hashes -r requirements.txt
+python -W error -m unittest discover -s tests -v
 ```
 
-These tests cover package and MCP protocol behavior. They do not verify integration with a specific host, remote access, deployment, or package publication.
+Counting CI runs the full suite on each native platform and interpreter above, then downloads and executes the default model. Linux Python 3.13 uses `requirements-linux-py313.txt` as an experimental check; WSL2 also remains experimental. These tests cover package and MCP protocol behavior. They do not verify integration with a specific host, remote access, deployment, or package publication.
 
 The semantic model is local. It converts skill text and queries into vectors so related wording can match when BM25 does not. `fastembed` runs the pinned ONNX model on the CPU.
 

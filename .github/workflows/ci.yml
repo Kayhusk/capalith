@@ -37,7 +37,7 @@ jobs:
         run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
 
   linux-newer-python:
-    name: "linux x86_64, CPython ${{ matrix.python }} (not yet proven)"
+    name: "Linux x86_64, CPython ${{ matrix.python }}"
     runs-on: ubuntu-24.04
     continue-on-error: ${{ matrix.experimental }}
     timeout-minutes: 20
@@ -112,7 +112,7 @@ jobs:
         run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
 
   wsl:
-    name: "Windows with WSL2, Ubuntu 24.04 (not yet proven)"
+    name: "Windows with WSL2, Ubuntu 24.04 (experimental)"
     runs-on: windows-2025
     continue-on-error: true
     timeout-minutes: 30
