@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires a configured Capalith MCP server."
 metadata:
   author: "Edward Bowie"
-  version: "0.2.2"
+  version: "0.2.3"
 ---
 
 Search with `discover` when the kind of task is new to you, before building something new, when stuck, or after a second failed fix. Describe the work in your own words. Your current loadout is only part of the library; a familiar skill does not rule out useful guidance elsewhere. If your instructions name the skill to use, read it directly; do not search just to find it again.
