@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Automatic-mode `config_show` now includes `catalog.present_artifacts: 0` in its preview during first preparation, matching the count already shown before preparation and in ready snapshots.
+- A suggestion worker reply with invalid UTF-8 now reports `suggestion_invalid_response` instead of `suggestion_invalid_input`; unreadable task input keeps the input diagnostic.
+- The existing direct-backend wheel recipe now installs setuptools from a hash-checked build-only lock. Ordinary isolated frontend builds still use the version pin in pyproject.toml without enforcing that archive hash.
+
 ## 0.2.3, 2026-12-12
 
 - **Native Windows, macOS and Linux support.** Version 0.2.3 supports Windows x86_64, macOS arm64 (Apple silicon), and Linux x86_64 with Python 3.11 and 3.12 (PRs #20 and #21). CI installs pinned platform dependencies, runs the platform-appropriate full suite, and downloads and executes the default semantic model on all six combinations. Linux Python 3.13 and WSL2 remain experimental. CI does not establish manual installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or cross-platform performance.

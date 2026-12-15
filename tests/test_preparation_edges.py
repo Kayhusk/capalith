@@ -133,6 +133,9 @@ class PreparationEdges(unittest.TestCase):
 
         async def exercise():
             handler = create_server().get_request_handler("tools/call").handler
+            preview = await self.call(handler, "config_show")
+            self.assertEqual("not_indexed", preview.structured_content["catalog"]["state"])
+            self.assertEqual(0, preview.structured_content["catalog"]["present_artifacts"])
 
             async def discover():
                 result = await handler(None, types.CallToolRequestParams(name="discover", arguments={
@@ -154,11 +157,13 @@ class PreparationEdges(unittest.TestCase):
                         self.assertEqual("preparing", report.structured_content["catalog"]["state"])
                         self.assertEqual("agent_managed", report.structured_content["catalog"]["mode"])
                         self.assertIsNone(report.structured_content["catalog"]["database_path"])
+                        self.assertEqual(0, report.structured_content["catalog"]["present_artifacts"])
                         self.assertEqual(["preparation_in_progress"], report.structured_content["source_discovery"]["warnings"])
                     finally:
                         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             ready = await self.call(handler, "config_show")
             self.assertEqual("ready", ready.structured_content["catalog"]["state"])
+            self.assertEqual(1, ready.structured_content["catalog"]["present_artifacts"])
         anyio.run(exercise)
 
     def test_hard_task_cancel_cannot_start_another_prepare(self):
