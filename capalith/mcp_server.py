@@ -407,6 +407,7 @@ def create_server(
                 # Never open a partially prepared catalog or wait for its index lock.
                 value = catalog_report(_configuration_report(None), None, "preparing" if preparing else "not_indexed")
                 if agent_managed:
+                    value["catalog"]["present_artifacts"] = 0
                     value["source_discovery"] = {"sources": [], "warnings": ["preparation_in_progress" if preparing else "catalog_busy"]}
                 return _success(value)
             async with catalog_lock:

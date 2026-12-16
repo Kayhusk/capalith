@@ -111,7 +111,10 @@ def command(argv: Sequence[str], stdin: TextIO, stdout: TextIO, stderr: TextIO) 
             )
             if result.returncode:
                 raise SuggestionFailure("suggestion_worker_failed")
-            output = json.loads(result.stdout)
+            try:
+                output = json.loads(result.stdout)
+            except UnicodeError:
+                raise SuggestionFailure("suggestion_invalid_response") from None
             if (isinstance(output, dict) and set(output) == {"error"}
                     and isinstance(output["error"], str) and output["error"] in _DIAGNOSTICS):
                 raise SuggestionFailure(output["error"])

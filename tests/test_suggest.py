@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from tests.helpers import isolated_environment, process_running
 
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 from capalith.intake import scan_local_source
 from capalith.store import Store
+from capalith.suggest import command
 from tests.helpers import make_skill
 
 
@@ -240,6 +242,27 @@ class SuggestTests(unittest.TestCase):
         self.assertNotIn("private-token-value", token.stderr)
         for result in (missing, timed, output, token):
             self.assertEqual((0, ""), (result.returncode, result.stdout))
+
+    def test_invalid_worker_encoding_is_a_response_error(self):
+        for response in (b"\xffprivate-worker-detail", b"not json"):
+            with self.subTest(response=response), patch.dict(os.environ, self.environment, clear=True):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch("capalith.ranking._exchange", return_value=subprocess.CompletedProcess(
+                    [], 0, response, b""
+                )):
+                    code = command(["--db", str(self.database)], io.StringIO("zeta"), stdout, stderr)
+                self.assertEqual((0, ""), (code, stdout.getvalue()))
+                self.assertTrue(stderr.getvalue().startswith("suggestion_invalid_response:"), stderr.getvalue())
+                self.assertNotIn("private-worker-detail", stderr.getvalue())
+
+    def test_invalid_stdin_encoding_remains_an_input_error(self):
+        with patch.dict(os.environ, self.environment, clear=True):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with io.TextIOWrapper(io.BytesIO(b"\xffprivate-input-detail"), encoding="utf-8") as stdin:
+                code = command(["--db", str(self.database)], stdin, stdout, stderr)
+            self.assertEqual((0, ""), (code, stdout.getvalue()))
+            self.assertTrue(stderr.getvalue().startswith("suggestion_invalid_input:"), stderr.getvalue())
+            self.assertNotIn("private-input-detail", stderr.getvalue())
 
 
 if __name__ == "__main__":

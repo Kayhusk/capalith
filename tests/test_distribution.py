@@ -9,6 +9,18 @@ ROOT = Path(__file__).parents[1]
 
 
 class DistributionTests(unittest.TestCase):
+    def test_hash_pinned_build_requirements_match_the_declared_backend(self):
+        config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        locked = [line for line in (ROOT / "requirements-build.txt").read_text(encoding="utf-8").splitlines()
+                  if line.strip() and not line.startswith("#")]
+        requirements = []
+        for line in locked:
+            requirement, separator, digest = line.partition(" --hash=sha256:")
+            self.assertTrue(separator, "Each build requirement needs an archive hash")
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+            requirements.append(requirement)
+        self.assertEqual(config["build-system"]["requires"], requirements)
+
     def test_ranking_key_guidance_explains_organization_billing_and_visibility(self):
         guidance = (ROOT / "docs/ranking.md").read_text(encoding="utf-8")
         self.assertIn("Spending draws on your organization's credits, and any organization member can see its key list.", guidance)

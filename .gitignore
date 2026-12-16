@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 .venv/
+.build-venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/

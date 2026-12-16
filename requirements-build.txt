@@ -1,0 +1,3 @@
+# Build-only lock derived from pyproject.toml [build-system].
+# SHA-256 of the universal wheel from https://pypi.org/pypi/setuptools/79.0.1/json.
+setuptools==79.0.1 --hash=sha256:e147c0549f27767ba362f9da434eab9c5dc0045d5304feb602a0af001089fc51
