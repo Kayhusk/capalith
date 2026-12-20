@@ -1,14 +1,19 @@
 {
   "version": 1,
   "search": {
+    "metadata_ties": true,
     "default_limit": 5,
     "max_limit": 50,
     "lexical_candidates": 1000,
     "rrf_k": 60,
     "minimum_similarity": 0.66,
     "stopwords": [],
+    "metadata_first": true,
     "operator": "OR",
     "weights": {
+      "metadata": 1.0,
+      "name": 3.0,
+      "description": 1.0,
       "path": 3.0,
       "body": 1.0
     },
@@ -33,7 +38,7 @@
     "download_bytes": 67415030,
     "idle_release_seconds": 300.0,
     "projection": {
-      "body_chars": 64,
+      "body_chars": 2048,
       "version": 1
     },
     "model": {
@@ -100,6 +105,8 @@
     "max_matched_words": 3,
     "min_word_length": 2,
     "good_min_terms": 2,
+    "refuse_unsupported": false,
+    "refusal_min_terms": 3,
     "common_description_min_skills": 3,
     "max_description_frequency": 0.05,
     "hide_words": [
@@ -211,10 +218,15 @@
     },
     "max_chars": 1200,
     "refuse_below": 0.0,
-    "good_from": 0.0
+    "good_from": 0.7
   },
   "suggestion": {
     "allow_paid": false,
+    "operational_patterns": [
+      "(?i)^(?:queue handoff|watchdog reminder)\\s*:",
+      "(?i)^(?:lead:\\s*)?continuity check\\s*\\(\\s*information only\\s*\\)",
+      "(?i)^(?:fyi\\s*[:,-]?\\s*)?(?:no (?:action|edits?) (?:is |are )?(?:needed|required)|nothing (?:is )?(?:needed|required))[.!]?\\s*$"
+    ],
     "timeout_seconds": 2.0,
     "max_input_bytes": 65536,
     "max_output_bytes": 8192

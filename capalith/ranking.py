@@ -31,7 +31,7 @@ from capalith.settings import RANKING_KEYS, SettingsError, checked_folder, load_
 
 
 def load_policy() -> dict[str, Any]:
-    policy = json.loads(Path(__file__).with_name("ranking-policy.json").read_text())
+    policy = json.loads(Path(__file__).with_name("ranking-policy.json").read_text(encoding="utf-8"))
     supplied = load_settings()["ranking"]
     if set(supplied) - RANKING_KEYS:
         raise RankingUnavailable("configuration_error")

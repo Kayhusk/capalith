@@ -149,7 +149,7 @@ class CleanHomeTests(unittest.TestCase):
                 self.assertEqual("BAAI/bge-small-en-v1.5",load_settings()["semantic"]["model"]["id"])
                 self.assertEqual([],load_settings()["sources"]["extra"])
 
-    def test_changed_projection_is_stale_until_reindexed_and_old_vectors_are_removed(self):
+    def test_legacy_projection_is_stale_under_defaults_until_refreshed(self):
         from capalith import semantic
         from capalith.intake import scan_local_source
         from capalith.store import Store
@@ -161,6 +161,8 @@ class CleanHomeTests(unittest.TestCase):
             environment=isolated_environment({"HOME":str(root/"home"),"XDG_CONFIG_HOME":str(root/"config")})
             config = root / "config/capalith/settings.toml"
             config.parent.mkdir(parents=True,mode=0o700)
+            config.write_text("[semantic.projection]\nbody_chars = 64\n")
+            set_access(config, 0o600)
             with patch.dict(os.environ,environment,clear=True), patch("capalith.semantic.embed_documents",side_effect=lambda texts:tuple(vector for _ in texts)), patch("capalith.store._semantic_query_vector",return_value=vector):
                 store = Store(root/"catalog.sqlite3")
                 store.initialize()
@@ -168,8 +170,7 @@ class CleanHomeTests(unittest.TestCase):
                 scan_local_source(store,source.id)
                 old_key = semantic.model_key()
                 self.assertIn("semantic",store.discover("pdf forms")["retrieval"]["method"])
-                config.write_text("[semantic.projection]\nbody_chars = 128\n")
-                set_access(config, 0o600)
+                config.unlink()
                 stale = store.discover("pdf forms")
                 self.assertEqual("stale",stale["semantic"]["status"])
                 self.assertEqual("index_skills",stale["semantic"]["action"])

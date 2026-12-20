@@ -2439,6 +2439,7 @@ class Store:
                         "DROP TABLE IF EXISTS temp.search_entries_filter"
                     )
                     connection.execute("DROP TABLE IF EXISTS temp.scoped_catalog_fts")
+                    connection.execute("DROP TABLE IF EXISTS temp.skill_metadata_fts")
                     connection.execute(
                         "CREATE TEMP TABLE search_entries_filter(artifact_id TEXT PRIMARY KEY,content_digest TEXT NOT NULL)"
                     )
@@ -2654,9 +2655,39 @@ class Store:
                             numpy.nonzero(counts[inverse] == 1)[0], numpy.array(sorted(best_of.values()), dtype=numpy.int64),
                         ))
                     kept_rows = positions[first_seen]
+                    metadata_ranks = numpy.full(len(entry_keys.names), numpy.inf)
+                    if search_settings["metadata_first"]:
+                        # Declared purpose contributes lexical evidence. It is not an
+                        # absolute priority class: one incidental description word must
+                        # not outrank a much stronger instruction/reference match.
+                        if not prepared.get("metadata_fts_ready"):
+                            connection.execute(
+                                "CREATE VIRTUAL TABLE temp.skill_metadata_fts USING fts5("
+                                "artifact_id UNINDEXED,name,description,"
+                                "tokenize='porter unicode61 remove_diacritics 0 categories "
+                                "''L* N*'' tokenchars ''_''')"
+                            )
+                            connection.executemany(
+                                "INSERT INTO temp.skill_metadata_fts VALUES(?,?,?)",
+                                ((e["artifact_id"], e["name"], e["description"])
+                                 for e in lexical_entries.values()),
+                            )
+                            prepared["metadata_fts_ready"] = True
+                        hidden = {word.casefold() for word in load_settings()["answer"]["hide_words"]}
+                        metadata_tokens = tuple(token for token in tokens if token not in hidden)
+                        for artifact, rank in connection.execute(
+                            "SELECT artifact_id,bm25(skill_metadata_fts,0.0,?,?) "
+                            "FROM temp.skill_metadata_fts WHERE skill_metadata_fts MATCH ?",
+                            (search_settings["weights"]["name"], search_settings["weights"]["description"],
+                             fts_query(metadata_tokens)),
+                        ):
+                            metadata_ranks[entry_keys.index[str(artifact)]] = rank
+                    metadata_values = metadata_ranks[kept_rows]
+                    metadata_values = numpy.where(numpy.isfinite(metadata_values), metadata_values, 0.0)
+                    combined_rank = row_ranks[first_seen] + search_settings["weights"]["metadata"] * metadata_values
                     lexical_order = first_seen[numpy.lexsort((
                         entry_keys.artifact_rank[kept_rows], entry_keys.name_rank[kept_rows],
-                        entry_keys.priority[kept_rows], row_ranks[first_seen], exact_flags[kept_rows],
+                        entry_keys.priority[kept_rows], combined_rank, exact_flags[kept_rows],
                     ))]
                 if len(semantic_chosen):
                     # The lexical position (1-based) of each matched artifact, and the union of both lists, fused.
@@ -2675,9 +2706,13 @@ class Store:
                     scores[slot[shared] - 1] = lexical_score[slot[shared] - 1] + semantic_term[shared]      # lexical term first, as the sum was
                     union_entries = numpy.concatenate((entry_of_lexical, semantic_entry[~shared]))
                     union_scores = numpy.concatenate((scores, semantic_term[~shared]))
+                    tie_ranks = numpy.zeros(len(union_entries), dtype=numpy.int64)
+                    if search_settings["metadata_first"] and search_settings["metadata_ties"]:
+                        slots = lexical_slot[union_entries]
+                        tie_ranks = numpy.where(slots > 0, slots, len(entry_keys.names) + 1)
                     union_order = numpy.lexsort((
                         entry_keys.artifact_rank[union_entries], entry_keys.name_rank[union_entries],
-                        entry_keys.priority[union_entries], -union_scores, exact_flags[union_entries],
+                        tie_ranks, entry_keys.priority[union_entries], -union_scores, exact_flags[union_entries],
                     ))
                     # The first row of each name wins; only as many rows as the page and the roster can read are built.
                     _, first_of_name = numpy.unique(entry_keys.name_rank[union_entries[union_order]], return_index=True)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import io
 import json
 import os
 import sqlite3
@@ -187,6 +188,12 @@ def main(
     stderr: TextIO = sys.stderr,
 ) -> int:
     if argv is None:
+        # Console commands exchange UTF-8 even when Windows pipes use a locale
+        # codec. Keep supplied in-process text streams under the caller's control.
+        for stream, errors in ((sys.stdin, "strict"), (stdout, "backslashreplace"),
+                               (stderr, "backslashreplace")):
+            if isinstance(stream, io.TextIOWrapper):
+                stream.reconfigure(encoding="utf-8", errors=errors)
         argv = sys.argv[1:]
     if list(argv)[:1] == ["usage"]:
         return _usage_command(list(argv)[1:], stdout, stderr)

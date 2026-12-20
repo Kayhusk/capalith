@@ -73,8 +73,8 @@ class StatusTests(unittest.TestCase):
         weak_meaning["semantic"]["best_similarity"] = 0.5
         self.assertEqual("no_match", answer.judge(weak_meaning, refusing)[0])
 
-    def test_the_setting_is_off_by_default_and_checked(self):
-        self.assertEqual(0.0, defaults()["answer"]["good_from"])
+    def test_default_free_confidence_is_enabled_and_explicit_threshold_is_checked(self):
+        self.assertGreater(defaults()["answer"]["good_from"], 0.0)
         for bad in (-0.1, 1.5, True, "0.7", None, 1):
             config = copy.deepcopy(CONFIG)
             config["good_from"] = bad

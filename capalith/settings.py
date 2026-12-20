@@ -64,17 +64,17 @@ def settings_operation(function):
 
 @lru_cache(maxsize=1)
 def defaults() -> dict[str, Any]:
-    return json.loads(Path(__file__).with_name("settings-defaults.json").read_text())
+    return json.loads(Path(__file__).with_name("settings-defaults.json").read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def profiles() -> dict[str, Any]:
     """Selectable embedding models. The default profile is the model in the packaged defaults."""
-    return json.loads(Path(__file__).with_name("model-profiles.json").read_text())
+    return json.loads(Path(__file__).with_name("model-profiles.json").read_text(encoding="utf-8"))
 
 
 def _apply_profile(config: dict[str, Any], supplied: dict[str, Any]) -> None:
-    """A chosen profile replaces the model identity and its gate before the user's own keys apply."""
+    """A chosen profile replaces model identity and calibrated gates before user keys apply."""
     semantic = supplied.get("semantic")
     name = semantic.get("profile") if isinstance(semantic, dict) else None
     if name is None or name == config["semantic"]["profile"]:
@@ -87,6 +87,7 @@ def _apply_profile(config: dict[str, Any], supplied: dict[str, Any]) -> None:
         model[key] = entry["model"][key]
     model["files"] = dict(entry["model"]["files"])
     config["search"]["minimum_similarity"] = entry["minimum_similarity"]
+    config["answer"]["good_from"] = entry["good_from"]
     config["semantic"]["download_bytes"] = entry["download_bytes"]
 
 
@@ -301,6 +302,13 @@ def _validate(config: dict) -> None:
     if storage["data_dir"]:
         checked_folder(storage["data_dir"], "storage.data_dir")
     suggestion = config["suggestion"]
+    if not all(type(pattern) is str and pattern for pattern in suggestion["operational_patterns"]):
+        raise SettingsError("settings_error: invalid suggestion.operational_patterns")
+    try:
+        for pattern in suggestion["operational_patterns"]:
+            re.compile(pattern)
+    except (re.error, OverflowError, RecursionError):
+        raise SettingsError("settings_error: invalid suggestion.operational_patterns") from None
     for key in ("timeout_seconds", "max_input_bytes", "max_output_bytes"):
         if suggestion[key] <= 0:
             raise SettingsError(f"settings_error: suggestion.{key} must be positive")
@@ -356,7 +364,7 @@ def _validate_answer(answer: dict) -> None:
     if answer["detail"] not in ("short", "full"):
         raise SettingsError("settings_error: answer.detail must be short or full")
     for key, minimum in (("default_limit", 1), ("summary_chars", 20), ("max_matched_words", 0), ("max_redirects", 0), ("max_chars", 0),
-                         ("min_word_length", 1), ("good_min_terms", 1), ("common_description_min_skills", 1)):
+                         ("min_word_length", 1), ("good_min_terms", 1), ("refusal_min_terms", 1), ("common_description_min_skills", 1)):
         if answer[key] < minimum:
             raise SettingsError(f"settings_error: answer.{key} must be at least {minimum}")
     if not 0 <= answer["close_margin"] <= 1:

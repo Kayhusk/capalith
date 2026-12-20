@@ -117,5 +117,5 @@ def process_running(pid: int) -> bool:
             return win32event.WaitForSingleObject(process, 0) == win32event.WAIT_TIMEOUT
         finally:
             process.Close()
-    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout.strip()
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="strict", check=False).stdout.strip()
     return bool(state and not state.startswith("Z"))

@@ -8,12 +8,12 @@
 
 **Capalith helps your coding agent find the right skill for a task.** It indexes the Agent Skills (folders with a `SKILL.md`) on your machine and answers over MCP with ranked matches and where to read them. Search runs locally; AI ranking is optional and off by default.
 
-It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software. Version 0.2.3 supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
+It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software. Version 0.2.4 supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
 
-Install the 0.2.3 GitHub pre-release wheel:
+Install the 0.2.4 GitHub pre-release wheel:
 
 ```bash
-uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.3/capalith-0.2.3-py3-none-any.whl
+uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.4/capalith-0.2.4-py3-none-any.whl
 ```
 
 <!-- DRAFT, show only after the first release is on PyPI: replace the code block above with `uv tool install --python 3.11 capalith` -->
@@ -36,7 +36,7 @@ Capalith provides:
 
 Connect Capalith, then ask your agent to find a skill for a task. The server starts without a catalog or source arguments. The first search discovers supported skill directories, prepares the local catalog, and returns matches. No readiness call, database path, source IDs, separate scan command, or companion-guide installation is required. Capalith provides navigation; the agent decides when to use it and the host retains control of skill loading.
 
-Version 0.2.3 supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
+Version 0.2.4 supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
 
 | Platform | Python | Automated checks |
 | --- | --- | --- |
@@ -44,9 +44,9 @@ Version 0.2.3 supports these native platforms with SQLite FTS5. Git is needed on
 | macOS arm64, Apple silicon | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 | Windows x86_64, native | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 
-[All nine CI jobs passed](https://github.com/Kayhusk/capalith/actions/runs/48923762334), including the native checks above. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. CI does not establish a person completing installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
+The [CI matrix](https://github.com/Kayhusk/capalith/actions/workflows/ci.yml) runs the checks above on every push and pull request. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. CI does not establish a person completing installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
 
-Version 0.2.3 includes the native platform support above. Install its wheel from the [GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.3); PyPI publication is pending, so installing by package name is not available yet. The earlier [0.2.2 pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2) predates the native Windows port; its README describes that version. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
+Version 0.2.4 includes the native platform support above. Install its wheel from the [GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.4); PyPI publication is pending, so installing by package name is not available yet. The earlier [0.2.2 pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2) predates the native Windows port; its README describes that version. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
 
 <a id="optional-task-arrival-suggestions-unreleased"></a>
 
@@ -58,7 +58,32 @@ Free `good` needs the configured meaning-score threshold and enough useful terms
 
 Prepare the catalog through an ordinary search first; `config_show` reports its path. This command opens that snapshot read-only: it never scans, upgrades a catalog, downloads a model or changes host configuration. A missing catalog produces a short diagnostic on standard error and no suggestion.
 
+Enable task-start hooks only when the host skips pure notices, including bare short replies,
+and passes work requests. For example, skip "Blocker resolved; check your queue." and pass
+"Design a database migration and verify rollback." The host decides which is
+work; a notice that reaches Capalith can still produce a false hint. Short work
+requests can also be missed.
+
+Free task-start hints use the same `answer.good_from` rule as ordinary answers.
+The default BGE model now enables that rule, requiring useful declared evidence
+as well as semantic confidence. Set `answer.good_from = 0` to keep free matches
+uncertain and silence their hints. Explicit routing notices and standalone
+no-action messages are skipped before catalog access; the owner can configure
+`suggestion.operational_patterns`. Suggestions search the body of a complete
+outer `From`/`To`/`Sent` envelope, without its single routing reply/footer line.
+For a native `Queue handoff: qitem-... - check your queue. Summary: ...`, the
+summary supplies the task. Real work in that summary still searches; headers,
+row routing and reply commands cannot supply match evidence. Ordinary CLI/MCP
+discovery keeps its original query. These are narrow notice patterns, not a general task classifier.
+Review prose goes through ordinary search: a closed-review sentence cannot
+categorically suppress a following task. Equal fused scores
+within a source priority use metadata lexical order before alphabetical order
+when `search.metadata_ties` and `search.metadata_first` are enabled.
+
 With `--hook`, standard input is a JSON object with `hook_event_name: "UserPromptSubmit"` and a string `prompt`; other fields are ignored. Without it, input is plain task text. Nonempty standard output is plain context for the agent, not an instruction to activate a skill or block a prompt. Invalid or empty input is silent. Handled configuration, argument and worker failures exit zero with diagnostics on standard error, so they cannot return the hosts' prompt-blocking exit code. A process killed by its host or operating system can still exit abnormally.
+
+CLI input, hints and diagnostics use UTF-8, including through Windows pipes.
+Malformed UTF-8 task input produces a short diagnostic without echoing the input.
 
 Suggestions make **no new paid requests by default**. They reuse a valid existing AI view or use free search; an unfamiliar task can therefore stay silent. Enabling ordinary AI search alone does not opt task-arrival suggestions into spending. The owner can separately set `suggestion.allow_paid = true` in trusted user settings after choosing a transport and its budget controls. An uncached AI search can then make the existing two provider requests, with no automatic retry. Queries and skill text follow the [existing AI data and cache contract](docs/ranking.md).
 
@@ -89,10 +114,10 @@ Use Python 3.11 or 3.12 on a native platform in the table above. The commands be
 The earlier Linux installation measurement used about 300 MB of disk, plus about 100 MB when uv also installed Python: the program and libraries took 236 MB, the default model about 67 MB, and uv's Python 3.11 about 96 MB. Windows and macOS installation sizes and times have not been measured.
 
 1. Install [uv using its instructions for your operating system](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal if the installer asks you to update your PATH.
-2. Install the 0.2.3 GitHub pre-release wheel:
+2. Install the 0.2.4 GitHub pre-release wheel:
 
    ```bash
-   uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.3/capalith-0.2.3-py3-none-any.whl
+   uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.4/capalith-0.2.4-py3-none-any.whl
    ```
 
    Python 3.12 can be selected with `--python 3.12`. This wheel includes the native Windows port. PyPI installation by package name stays pending until the first upload. To install from source instead, download or clone this version, open a terminal beside `pyproject.toml`, and run `uv tool install --python 3.11 .`.
@@ -172,11 +197,11 @@ The first skill is the one that fits; the other two are listed only because a se
 The status word says how far to trust the answer. A storage warning may precede it; address that warning even when free results remain usable. A result marked `possible` or `weak` is a candidate to check, not a promise:
 
 - `exact`: the skill's name is what you asked for.
-- `good`: AI ranking strongly favors the first skill and its verification strongly favors some skill fitting, with no near tie; or you set the free search's `answer.good_from` (off by default). This reports the model's signal, not a guarantee that the skill fits. See [settings](docs/settings.md).
-- `possible`: AI ranking is uncertain about its first choice or whether any skill fits, or its probabilities are unavailable. On the free path, a word of your task is in the skill's name or description, and nothing confirms it. A common word such as "a" or "the" in the description does not count (a word in the name always does; the list is `answer.hide_words`, see [settings](docs/settings.md)). Read the summary, then use the skill if it fits.
+- `good`: AI ranking strongly favors the first skill and its verification strongly favors some skill fitting, with no near tie; or free search meets `answer.good_from` with enough useful name/description evidence. That free rule is enabled for the default BGE model; the Arctic profile leaves it off until the owner calibrates it. This reports the model's signal, not a guarantee that the skill fits. See [settings](docs/settings.md).
+- `possible`: AI ranking is uncertain about its first choice or whether any skill fits, or its probabilities are unavailable. On the free path, useful words of your task support the skill's name or description after the refusal checks, and nothing confirms it. Hidden words and scoped description frequency qualify evidence in both fields; see [settings](docs/settings.md). Read the summary, then use the skill if it fits.
 - `weak`: no word of yours, other than common ones, is in the name or description; only the meaning, or only the skill's body, relates, and the line says which. Read the summary, and carry on without a skill if it does not fit.
 - `close`: the first two AI probabilities are nearly tied; on the free path, the first two results score nearly the same by meaning and no word of yours is in the first one's name or description. It does not say that either fits: read both summaries and pick one, or carry on without a skill.
-- `no_match`: nothing matched; or you turned refusal on (see [settings](docs/settings.md)) and the best meaning score is below the number you set; or AI ranking is on and the AI says none of the skills it was shown fits (when it was shown only the nearest skills, the text says "None of the N nearest skills fits this task"). Carry on without a skill. With refusal off, the free search does not judge whether a non-empty list fits: it says `no_match` only when nothing matched.
+- `no_match`: nothing matched; your opt-in combined refusal rule finds a sufficiently detailed query with an observed semantic miss and too little useful name/description evidence; the best meaning score is below your optional absolute floor; or AI says none of the skills it was shown fits. Combined free refusal is off by default; enable it with `answer.refuse_unsupported = true`. Short keyword lookups remain uncertain, a strong lexical match can survive below the semantic gate, and an unavailable model cannot establish this rule's refusal. These are model/catalog relevance signals, not a guarantee. See [settings and opt-in](docs/settings.md#choosing-the-embedding-model).
 
 If the first search answers `no_skill_sources`, Capalith found no skill folder (the message lists where it looked): put a skill (a folder with a `SKILL.md`) in a folder your agent reads, such as `~/.claude/skills`, or connect with `--extra-source` as above.
 
@@ -423,7 +448,22 @@ User-owned [settings](docs/settings.md) can override search, traversal, semantic
 
 Configured AI ranking compares the selected skills and verifies shortlisted instructions before accepting a match. The free path ranks BM25 and semantic matches separately, then combines those rankings. Exact names can still match below the semantic similarity threshold. If local semantic search cannot run safely, SQLite BM25 handles the free query.
 
+The lexical order combines resource BM25 with a configurable BM25 contribution
+from the skill's declared name and description. A single incidental description
+word does not create an absolute priority class. English inflections are matched
+in the metadata index. Instruction and reference matches remain searchable,
+including on later pages. `search.metadata_first = false` restores resource-only lexical order;
+see [field weights and limits](docs/settings.md#search-and-traversal). This is an
+ordering rule, not a guarantee that a returned skill fits.
+
 Free results also include `semantic.status`, `reason`, `indexed` and `total`. `used` confirms a semantic contribution; `no_match` means no semantic candidate passed the gate; `unavailable` names a model or vector failure. `stale` asks for `index_skills` after an incomplete index or changed model/projection. A stale index falls back to lexical search until refreshed.
+
+The default projection now includes up to 2048 body characters, previously 64,
+using the same local model. Existing catalogs need one index refresh before
+semantic ranking and its hints resume. The first automatic-mode catalog call
+after upgrading waits for this re-index to finish. An explicit `--db` connection never
+rebuilds its catalog. Set `semantic.projection.body_chars = 64` to retain the
+older projection; see [index identity](docs/settings.md#semantic-model-and-index-identity).
 
 Only enabled sources are searched. Newer registrations win name collisions by default. Callers can pass an ordered list of source IDs to choose which sources to search and their priority. The agent decides when to search and the host controls skill loading and whether to enable AI ranking.
 

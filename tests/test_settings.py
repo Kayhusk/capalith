@@ -38,7 +38,7 @@ class SettingsTests(unittest.TestCase):
                 env=environment,
                 cwd=root,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="strict",
                 timeout=3,
             )
             self.assertEqual(2, result.returncode)
@@ -76,7 +76,7 @@ class SettingsTests(unittest.TestCase):
                         cwd=project,
                         env=environment,
                         capture_output=True,
-                        text=True,
+                        text=True, encoding="utf-8", errors="strict",
                         timeout=3,
                     )
                     if value:

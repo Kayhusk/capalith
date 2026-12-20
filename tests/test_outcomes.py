@@ -52,7 +52,7 @@ class OutcomeTests(unittest.TestCase):
     def command(self, *args, payload=None):
         return subprocess.run([sys.executable, "-m", "capalith", *args],
                               input=json.dumps(payload) if isinstance(payload, dict) else payload,
-                              text=True, capture_output=True, cwd=ROOT, env=self.environment, timeout=10)
+                              text=True, encoding="utf-8", errors="strict", capture_output=True, cwd=ROOT, env=self.environment, timeout=10)
 
     def record(self, event, **fields):
         payload = {"v": 1, "event": event, "task_id": TASK, **fields}

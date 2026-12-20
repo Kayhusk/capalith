@@ -87,7 +87,7 @@ class Workspace:
     def command(self, *arguments: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, "-m", "capalith", *arguments], cwd=PROJECT_ROOT, env=self.environment(),
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, encoding="utf-8", errors="strict", timeout=120)
 
     def call(self, name: str, arguments: dict) -> bool:
         """One raw tool call on the stdio server; whether it was an error."""

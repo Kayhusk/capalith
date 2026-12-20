@@ -32,20 +32,29 @@ Project files, skill contents and tool-call arguments cannot set configuration. 
 | `search` | `lexical_candidates`, `rrf_k`, `excerpt_chars` | `lexical_candidates` is kept for compatibility and has no effect: the word search reads every match once (the value must still be a positive number). `rrf_k` is the reciprocal-rank constant and `excerpt_chars` the excerpt length; both must be positive. |
 | `search` | `minimum_similarity` | Semantic gate from 0 to 1; exact skill names retain their bypass. This is not an overall no-answer threshold. |
 | `search` | `stopwords`, `operator` | A list of individual words to omit from queries, and `OR` or `AND` between the remaining words. |
-| `search.weights` | `path`, `body` | Nonnegative BM25 field weights. Names and descriptions remain in the existing indexed body; they have no separate field weights. |
+| `search` | `metadata_first` | Default `true`: add a weighted name/description BM25 contribution to resource BM25. This is a soft boost, not a categorical metadata priority. Set `false` for resource-only lexical order. Exact-name precedence and semantic fusion still apply. |
+| `search` | `metadata_ties` | Default `true`: with `metadata_first`, exactly equal fused scores within the same source priority prefer the metadata lexical rank before alphabetical order. A candidate without a lexical rank comes last in that tie. Higher fused scores, exact names and source priority retain precedence. `false` restores the previous tie order. This setting participates in pagination view identity; changing it invalidates earlier continuations. |
+| `search.weights` | `metadata`, `name`, `description`, `path`, `body` | Nonnegative BM25 weights. `metadata` scales the overall metadata contribution (default `1.0`); zero removes that contribution. `name` and `description` weight fields in the scoped temporary metadata index (defaults `3.0` and `1.0`); `path` and `body` weight the resource index. Metadata uses native Porter stemming over Unicode61, and its query omits `answer.hide_words` as well as `search.stopwords`. The semantic query is unchanged. These scores are ordering evidence, not probabilities. |
 | `search.fusion_weights` | `lexical`, `semantic` | Nonnegative reciprocal-rank contribution weights; at least one must be positive. |
 | `search` | `cached_catalogs`, `cache_max_bytes` | Bounds on retained prepared catalogs and their estimated Python/vector bytes. Set either to zero to disable retention. This does not limit total process RSS or SQLite's own temporary storage. |
 | `traversal` | `default_limit`, `max_limit`, `max_depth` | Positive default/maximum page sizes and maximum graph depth. |
 
 Warm search reuses catalog lookups and a local vector matrix. Every search still securely opens and checks the catalog identity. A replaced file, another connection's commit, a source-scope change or a relevant configuration change invalidates preparation. The cache keeps no read transaction between calls; the next query observes a committed refresh. It does not rescan source files or create a background worker; the only timer is the one that drops the search model when it has been idle (see [Releasing the search model when idle](#releasing-the-search-model-when-idle)). A new process or evicted catalog pays preparation cost again.
 
+Metadata ranking uses SQLite temporary storage on the same prepared connection,
+with the selected sources and name precedence already applied. The metadata
+index does not change the catalog format or require reindexing. Resource-only
+matches can outrank metadata matches and remain available on later pages.
+A generic description match can still be wrong; this ordering is not confirmation. Upgrade every reader of shared
+settings before using the new keys; earlier versions reject them.
+
 ## Semantic model and index identity
 
-`semantic.enabled` controls local semantic search. `threads` and `batch_size` must be positive. `semantic.projection.body_chars` chooses how much body text joins the name and description; `projection.version` is a positive projection revision.
+`semantic.enabled` controls local semantic search. `threads` and `batch_size` must be positive. `semantic.projection.body_chars` chooses how much body text joins the name and description; its default is now 2048 characters, previously 64. `projection.version` is a positive projection revision. Development comparisons for the expanded projection used BGE only; alternate profiles inherit this setting and have not been measured with it. An explicit `body_chars = 64` selects the previous projection.
 
 `semantic.download_bytes` is the size `capalith-model provision` shows before it downloads (a whole number of bytes: about 67 MB for the default model; a profile sets it, and 0 shows "an unknown size"). `semantic.model` accepts `id`, `artifact`, `revision`, positive `dimensions`, an absolute `dir` (or empty for the standard cache), and a `files` table mapping model-relative paths to SHA-256 hashes. Choose a model supported by the installed embedding library and provide its complete matching file/hash inventory. Hashes remain mandatory. Changing a model does not download it during search: use `capalith-model provision`, then `capalith-model verify` in the server's environment.
 
-Model content and projection settings determine the vector fingerprint. Moving the same files to another directory does not change it. Exact shipped defaults retain compatibility with existing indexes. Internal `compatibility` metadata is not a user setting. Search never mixes vectors from different fingerprints. An incomplete or mismatched index reports `semantic.status = "stale"` and `action = "index_skills"`, while lexical retrieval continues. Refresh with `index_skills`, or scan registered sources in CLI mode. Default-mode first preparation may index automatically; an explicit `--db` MCP connection stays read-only and must be refreshed by its owner.
+Model content and projection settings determine the vector fingerprint. Moving the same files to another directory does not change it. The expanded default projection has a different fingerprint from existing 64-character indexes, so upgrading requires one refresh before semantic ranking resumes. Internal `compatibility` metadata preserves the older identity and is not a user setting. Search never mixes vectors from different fingerprints. An incomplete or mismatched index reports `semantic.status = "stale"` and `action = "index_skills"`, while lexical retrieval continues. Refresh with `index_skills`, or scan registered sources in CLI mode. Default-mode first preparation may index automatically; an explicit `--db` MCP connection stays read-only and must be refreshed by its owner. Suggestions do not rebuild an index.
 
 After successful embedding, `storage.keep_old_vectors = false` removes old model vectors for refreshed artifacts. Set it to true to retain them. Source files and artifact history are unaffected. An unavailable local model leaves lexical search available and reports its fallback.
 
@@ -57,13 +66,35 @@ What we measured, in plain words. One machine, Linux, real MCP servers, the sett
 
 ## Choosing the embedding model
 
-`semantic.profile` selects a packaged model: `bge-small-en-v1.5` (the default, the model in the packaged defaults) or `arctic-embed-s` (`snowflake/snowflake-arctic-embed-s`, Apache-2.0, 130 MB, 384 dimensions, pinned by revision and file hashes in `capalith/model-profiles.json`). A profile replaces the model identity and the semantic gate (`search.minimum_similarity`, which is 0 for `arctic-embed-s`: the 0.66 gate belongs to bge-small); your own `semantic.model` and `search` keys still win. Run `capalith-model provision` after choosing it; files are checked against the pinned hashes like the default model's. Changing the model changes the index fingerprint: searches report `semantic: stale` and fall back to words until `index_skills` re-embeds the catalog.
+`semantic.profile` selects a packaged model: `bge-small-en-v1.5` (the default, the model in the packaged defaults) or `arctic-embed-s` (`snowflake/snowflake-arctic-embed-s`, Apache-2.0, 130 MB, 384 dimensions, pinned by revision and file hashes in `capalith/model-profiles.json`). A profile replaces the model identity, semantic gate (`search.minimum_similarity`, which is 0 for `arctic-embed-s`: the 0.66 gate belongs to bge-small) and free confidence gate (`answer.good_from`, left off for Arctic); your own model, search and answer overrides still win. Run `capalith-model provision` after choosing it; files are checked against the pinned hashes like the default model's. Changing the model changes the index fingerprint: searches report `semantic: stale` and fall back to words until `index_skills` re-embeds the catalog.
 
-**Make the search say "no skill fits".** By default the free search only says what it knows: it reports `possible` when a word of your task is in a skill's name or description, `weak` when less than that matches, and `no_match` only when nothing matched at all (with AI ranking on, `no_match` also comes when the AI says none of the skills it was shown fits). It does not say that no skill fits a task, because that needs a threshold on the meaning score, and the threshold depends on the model. To turn refusal on, use the optional model `arctic-embed-s` (set `profile = "arctic-embed-s"` under `[semantic]`, then run `capalith-model provision`; about 130 MB) and set `refuse_below = 0.768` under `[answer]`.
+**Free refusal uses meaning and declared evidence together.** With
+`answer.refuse_unsupported` enabled, a query with enough useful terms and an
+observed `semantic.status = no_match` with a best similarity value says `no_match`
+when the nearest skill has fewer
+than `answer.refusal_min_terms` useful query terms in its name or description.
+The query itself must contain at least that many useful terms; short keyword
+lookups remain uncertain lexical results. Strong declared evidence keeps a below-gate lexical match available. Unavailable
+or stale semantic results cannot establish this refusal. The semantic gate is
+the selected model profile's `search.minimum_similarity`; this adds no second
+hidden cosine threshold. This rule is off by default; opt in with
+`refuse_unsupported = true` under `[answer]`.
+This is a relevance heuristic, not proof that the catalog contains no suitable
+skill, and it does not change retrieval order or raw nearest-match evidence.
+
+**An explicit model-only floor remains available.** For example, select
+`arctic-embed-s` under `[semantic]`, provision it, and set `refuse_below = 0.768`
+under `[answer]`. That owner-selected absolute floor still applies even with
+strong lexical evidence. Exact names and accepted AI results retain precedence.
 
 What we measured, in plain words, as totals. On our test tasks (87 tasks we wrote for one 174-skill catalog; development data, not a promise for your skills) this setting refused 21 of the 31 tasks that have no skill and wrongly refused 2 of the 56 tasks that do. It refused 13 of 15 far-off tasks (tasks nowhere near any skill) but only 4 of 12 near misses (tasks that sound close to a skill but have none). On a small separate set of tasks we had not looked at while tuning it, the same rule refused 3 of 7 tasks with no skill and wrongly refused 2 of 28 others. That set is small; read it as a check, not a measurement. So expect a clear "no" for far-off tasks and often a `possible` or `weak` answer for near misses.
 
-The number 0.768 belongs to this model and to that catalog's skill text. With your own skills, try your own tasks before you rely on it. We do not recommend refusing with the default model (`bge-small-en-v1.5`): on our test tasks it refused 12 of 31, and only 1 of 12 near misses. Refusal is off by default.
+The number 0.768 belongs to that model and catalog. Those historical measurements
+evaluate the model-only floor, not the newer combined evidence rule. The earlier
+bge-small model-only rule refused 12 of 31 no-skill tasks and 1 of 12 near misses;
+that does not calibrate the current rule either. Test the selected model and
+catalog on your own tasks. The absolute `refuse_below` floor remains off by
+default, as is combined `refuse_unsupported`.
 
 ## The agent's answer
 
@@ -82,16 +113,21 @@ The number 0.768 belongs to this model and to that catalog's skill text. With yo
 | `answer` | `ai_close_margin` | From 0 to 1, default `0.1`. AI results read `close` when the first two returned skills' broad-comparison probabilities differ by at most this. This check precedes `ai_good_from`. It is independent of the free search's semantic `close_margin`. |
 | `answer` | `redirects`, `max_redirects` | A skill whose description says "for X use Y" lists Y after the page when X shares a word with the task; at most `max_redirects` such skills. |
 | `answer` | `refuse_below` | A number from 0 to 1, default `0.0` (off). When above 0, a free search whose best meaning score over all searched skills is below it says `no_match`, with the nearest skills named as near misses. The value belongs to the embedding model: see `semantic.profile`. An exact name match is never refused. |
-| `answer` | `good_from` | A number from 0 to 1, default `0.0` (off). When above 0, a first result with enough useful name/description terms (`good_min_terms`) and a meaning score at or above this reads `good`. The value belongs to the embedding model and catalog: see `semantic.profile`. Earlier measurements that used any one shared word do not calibrate this stricter rule. |
+| `answer` | `refuse_unsupported`, `refusal_min_terms` | Combined refusal, off by default (opt in with `refuse_unsupported = true`), and a positive useful-term threshold (see [packaged defaults](../capalith/settings-defaults.json)). A sufficiently detailed query (at least that many useful terms) with an observed semantic miss and fewer than that many distinct useful terms in the nearest name/description says `no_match`. Token-shape, hidden-word and scoped-frequency rules qualify terms. Short keyword queries and strong declared evidence preserve lexical results below the gate. No observed semantic miss means this rule does not refuse. |
+| `answer` | `good_from` | A number from 0 to 1. The default BGE model enables it at `0.70`; the Arctic profile leaves it at `0.0` (off) until calibrated. A first result with enough useful name/description terms (`good_min_terms`) and a meaning score at or above the enabled threshold reads `good`. This also enables its task-start hint. An explicit user value wins over the profile; `0` restores uncertain free answers and silences those hints. The value belongs to the embedding model and catalog: see `semantic.profile`. Earlier one-word measurements do not calibrate this stricter rule. |
 | `answer.messages` | `exact`, `good`, `possible`, `close`, `weak`, `no_match`, `no_match_nearest` | The sentence after each status. Only `{name}`, `{nearest}`, `{signal}` (the reason the rule gave), `{sent}` and `{total}` may appear in them. `no_match_nearest` replaces `no_match` when AI ranking was shown only the nearest skills (`ranking.roster.sent` is below `total`): "None of the {sent} nearest skills fits this task. Carry on without one." |
 
 The status comes from `judge` in `capalith/answer.py`. It checks an empty result, then an exact name, then the AI signals, then the free search's rules. `exact` means the name equals the query, not a relevance guarantee. An AI abstention stays `no_match`. An accepted AI result reads `close`, `good` or `possible` from the two settings above. Missing probabilities read `possible`. The local `answer.refuse_below` gate never overrules an accepted AI result.
 
-Local model scores can differ slightly between processes: two observed scores for the same case were 0.753201048 and 0.753221436. A configured local threshold between them can change a status or whether suggest prints. Rounding or adding a hidden margin would move that boundary, not make every threshold stable, so Capalith preserves the configured rule and raw ranking evidence. By default `answer.good_from` is disabled: this score variation alone cannot turn a free `possible` into a `good` hint. Exact-name status ignores it, and an unchanged accepted cached AI view uses its AI probabilities rather than the local score. Optional local refusal and close/good thresholds still have boundary sensitivity; cross-process local decisions at those boundaries are not promised identical.
+Upgrade all readers of a shared settings file before overriding the new refusal
+keys; earlier versions reject unknown keys. `refuse_unsupported` does not affect
+an explicitly configured `refuse_below` floor.
 
-On the free path, `good` requires `answer.good_from`, a meaning score at or above it, and `answer.good_min_terms` useful query terms in the name or description. Token shape, `answer.hide_words` and scoped description frequency qualify those terms equally for both fields. With some useful evidence but insufficient count or meaning confidence, the answer reads `possible`. Without that evidence, a meaning or body-only match reads `weak`, or `close` if the first two semantic scores are within `close_margin`. Raw retrieval counts and ranking order are unchanged. `no_match` means nothing matched, or the best meaning score is below an enabled `answer.refuse_below`. These lexical rules do not overrule exact names or accepted AI judgments, and are not a detector of task intent.
+Local model scores can differ slightly between processes: two observed scores for the same case were 0.753201048 and 0.753221436. A configured local threshold between them can change a status or whether suggest prints. Rounding or adding a hidden margin would move that boundary, not make every threshold stable, so Capalith preserves the configured rule and raw ranking evidence. Free confidence is now enabled for BGE, so scores near its threshold can change status or hint emission across processes. Exact-name status ignores it, and an unchanged accepted cached AI view uses its AI probabilities rather than the local score. Refusal and close/good thresholds have boundary sensitivity; cross-process local decisions at those boundaries are not promised identical.
 
-All four new evidence settings are user-owned configuration. Upgrade every reader of a shared settings file before overriding them; earlier versions reject unknown keys. With no overrides the packaged defaults apply, and `good_from` remains off by default.
+On the free path, `good` requires `answer.good_from`, a meaning score at or above it, and `answer.good_min_terms` useful query terms in the name or description. Token shape, `answer.hide_words` and scoped description frequency qualify those terms equally for both fields. After refusal checks, some useful evidence but insufficient count or meaning confidence reads `possible`. Without that evidence, a meaning or body-only match reads `weak`, or `close` if the first two semantic scores are within `close_margin`. Raw retrieval counts and ranking order are unchanged by answer judgment. `no_match` means nothing matched, the best meaning score is below an enabled `answer.refuse_below`, or an observed semantic miss lacks the declared evidence required by `refuse_unsupported`. These rules do not overrule exact names or accepted AI judgments, and are not a detector of task intent.
+
+Evidence settings are user-owned configuration. Upgrade every reader of a shared settings file before overriding newer keys; earlier versions reject unknown keys. With no overrides the packaged defaults and selected model profile apply. The BGE confidence threshold is a development policy subject to held-out evaluation, not a precision guarantee for a different catalog.
 
 AI probabilities can be wrong. The defaults were selected on the same 61 development cases used to score them, so they may overfit. Replaying saved signals reduced wrong first choices tagged `good` from 16 to 2, while 19 of 42 right first choices retained `good`. Both remaining wrong choices had strong model signals and were in the four separately labelled close cases. This is development evidence, not independent acceptance or a guarantee; ranking order and refusals did not change.
 
@@ -110,11 +146,31 @@ These settings apply only to `capalith suggest`, not ordinary CLI or MCP searche
 | Key | Meaning |
 | --- | --- |
 | `suggestion.allow_paid` | Off by default. Reuse a valid AI view or fall back to free search, without calling a provider. Turning this on permits the already configured ranking route to make new requests; it does not configure a transport, credential, spending cap or ledger. |
+| `suggestion.operational_patterns` | Trusted regular expressions matched at the beginning of the extracted task body or queue summary before opening the catalog or model. Packaged patterns skip queue-handoff/watchdog routing notices without a task summary, explicit information-only continuity notices and standalone no-action messages. Review prose goes through ordinary search, including any following task; the closed-review pattern has been removed. Lists replace defaults; `[]` disables pattern filtering, while structural envelope extraction still applies. Invalid patterns produce a redacted settings diagnostic. Matching runs inside the existing bounded worker. |
 | `suggestion.timeout_seconds` | Positive finite operation budget from worker startup through search and worker exit. The ranking deadline leaves its existing accounting grace inside this budget; local retrieval and cache access also consume it. Imports, settings parsing and reading standard input happen before the budget starts; set a whole-command timeout in the host. |
 | `suggestion.max_input_bytes` | Positive UTF-8 byte limit for task or hook input. The reader accepts at most this many plus one characters before measuring bytes, so reading itself is bounded; an oversized input is silent. |
 | `suggestion.max_output_bytes` | Positive byte cap on the worker's JSON response. Overflow discards the whole response. The final text adds a fixed untrusted-content label and a newline. |
 
 Only `exact` or `good` answers produce context. The existing answer limits and status thresholds apply; unranked redirect additions are omitted. The command opens an existing catalog read-only and never prepares one. On handled errors it emits a diagnostic to standard error, no context, and exits zero. Input schema, host responsibilities and paid-timeout limits are in the [README](../README.md#optional-task-arrival-suggestions-023).
+
+Suggestions unwrap only one complete outer `From`/`To`/`Sent` envelope
+followed by `---`, optionally preceded by an urgency marker. A final `---` plus
+one routing reply or router attribution line is removed. A native
+`Queue handoff: qitem-... - check your queue. Summary: ...` supplies its summary
+as the task. Both notice patterns and suggestion search use this payload, so
+headers, routing row IDs and reply commands supply no match evidence. Ordinary
+CLI/MCP discovery is unchanged. Embedded examples or a real work request ahead of a
+quoted envelope do not become routing notices. This conservative filter is not
+a general detector of task intent: messages outside these patterns still use
+ordinary confidence judgment. A skipped notice emits no hint, catalog diagnostic,
+search usage event or generated-suggestion receipt. Upgrade shared readers before
+adding `operational_patterns`; older versions reject the key.
+
+Enable arrival hooks only when the host filters pure notices, including bare
+short replies, before calling Capalith. Skip "Blocker resolved; check your queue." and pass "Design a database
+migration and verify rollback." A wrap-up or coordination notice can itself
+match a workflow skill: body extraction removes routing evidence but does not
+decide whether the body is a new task. The host owns that decision.
 
 The optional usage log records completed suggestion searches as tool `suggest`. That means a search completed; it does not attest that a host showed a suggestion, that an agent opened a skill or that a review found it useful. A killed worker can leave no search record.
 

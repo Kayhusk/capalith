@@ -113,7 +113,7 @@ class TypeSafeTests(unittest.TestCase):
 
     def cli(self, store):
         return subprocess.run([sys.executable, "-m", "capalith", "--db", str(store.path), "--limit", "1", "discover", "common"],
-                              cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+                              cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="strict", timeout=15)
 
     def test_user_key_reaches_only_the_typesafe_header_through_the_real_worker(self):
         with self.search() as (root, store, seen, token):
