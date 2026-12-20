@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+if os.name != "posix":
+    raise unittest.SkipTest("the existing measurement tool uses POSIX resource controls")
+
 from tools.evaluate import raw_cases, raw_environment, raw_main
 
 
