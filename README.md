@@ -58,6 +58,9 @@ Free `good` needs the configured meaning-score threshold and enough useful terms
 
 Prepare the catalog through an ordinary search first; `config_show` reports its path. This command opens that snapshot read-only: it never scans, upgrades a catalog, downloads a model or changes host configuration. A missing catalog produces a short diagnostic on standard error and no suggestion.
 
+Task-start hooks are not recommended for agent seats yet. Operational message
+envelopes can produce false hints, and short work requests can be missed.
+
 Free task-start hints use the same `answer.good_from` rule as ordinary answers.
 The default BGE model now enables that rule, requiring useful declared evidence
 as well as semantic confidence. Set `answer.good_from = 0` to keep free matches
@@ -188,7 +191,7 @@ The status word says how far to trust the answer. A storage warning may precede 
 - `possible`: AI ranking is uncertain about its first choice or whether any skill fits, or its probabilities are unavailable. On the free path, useful words of your task support the skill's name or description after the refusal checks, and nothing confirms it. Hidden words and scoped description frequency qualify evidence in both fields; see [settings](docs/settings.md). Read the summary, then use the skill if it fits.
 - `weak`: no word of yours, other than common ones, is in the name or description; only the meaning, or only the skill's body, relates, and the line says which. Read the summary, and carry on without a skill if it does not fit.
 - `close`: the first two AI probabilities are nearly tied; on the free path, the first two results score nearly the same by meaning and no word of yours is in the first one's name or description. It does not say that either fits: read both summaries and pick one, or carry on without a skill.
-- `no_match`: nothing matched; a sufficiently detailed query with an observed semantic miss lacks enough useful name/description evidence under the default combined refusal rule; the best meaning score is below your optional absolute floor; or AI says none of the skills it was shown fits. Short keyword lookups remain uncertain, a strong lexical match can survive below the semantic gate, and an unavailable model cannot establish this rule's refusal. These are model/catalog relevance signals, not a guarantee. See [settings and opt-out](docs/settings.md#choosing-the-embedding-model).
+- `no_match`: nothing matched; your opt-in combined refusal rule finds a sufficiently detailed query with an observed semantic miss and too little useful name/description evidence; the best meaning score is below your optional absolute floor; or AI says none of the skills it was shown fits. Combined free refusal is off by default; enable it with `answer.refuse_unsupported = true`. Short keyword lookups remain uncertain, a strong lexical match can survive below the semantic gate, and an unavailable model cannot establish this rule's refusal. These are model/catalog relevance signals, not a guarantee. See [settings and opt-in](docs/settings.md#choosing-the-embedding-model).
 
 If the first search answers `no_skill_sources`, Capalith found no skill folder (the message lists where it looked): put a skill (a folder with a `SKILL.md`) in a folder your agent reads, such as `~/.claude/skills`, or connect with `--extra-source` as above.
 
@@ -447,7 +450,8 @@ Free results also include `semantic.status`, `reason`, `indexed` and `total`. `u
 
 The default projection now includes up to 2048 body characters, previously 64,
 using the same local model. Existing catalogs need one index refresh before
-semantic ranking and its hints resume. An explicit `--db` connection never
+semantic ranking and its hints resume. The first automatic-mode catalog call
+after upgrading waits for this re-index to finish. An explicit `--db` connection never
 rebuilds its catalog. Set `semantic.projection.body_chars = 64` to retain the
 older projection; see [index identity](docs/settings.md#semantic-model-and-index-identity).
 

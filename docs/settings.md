@@ -77,7 +77,8 @@ The query itself must contain at least that many useful terms; short keyword
 lookups remain uncertain lexical results. Strong declared evidence keeps a below-gate lexical match available. Unavailable
 or stale semantic results cannot establish this refusal. The semantic gate is
 the selected model profile's `search.minimum_similarity`; this adds no second
-hidden cosine threshold. Set `refuse_unsupported = false` for the earlier policy.
+hidden cosine threshold. This rule is off by default; opt in with
+`refuse_unsupported = true` under `[answer]`.
 This is a relevance heuristic, not proof that the catalog contains no suitable
 skill, and it does not change retrieval order or raw nearest-match evidence.
 
@@ -93,7 +94,7 @@ evaluate the model-only floor, not the newer combined evidence rule. The earlier
 bge-small model-only rule refused 12 of 31 no-skill tasks and 1 of 12 near misses;
 that does not calibrate the current rule either. Test the selected model and
 catalog on your own tasks. The absolute `refuse_below` floor remains off by
-default; combined `refuse_unsupported` is enabled by default.
+default, as is combined `refuse_unsupported`.
 
 ## The agent's answer
 
@@ -112,7 +113,7 @@ default; combined `refuse_unsupported` is enabled by default.
 | `answer` | `ai_close_margin` | From 0 to 1, default `0.1`. AI results read `close` when the first two returned skills' broad-comparison probabilities differ by at most this. This check precedes `ai_good_from`. It is independent of the free search's semantic `close_margin`. |
 | `answer` | `redirects`, `max_redirects` | A skill whose description says "for X use Y" lists Y after the page when X shares a word with the task; at most `max_redirects` such skills. |
 | `answer` | `refuse_below` | A number from 0 to 1, default `0.0` (off). When above 0, a free search whose best meaning score over all searched skills is below it says `no_match`, with the nearest skills named as near misses. The value belongs to the embedding model: see `semantic.profile`. An exact name match is never refused. |
-| `answer` | `refuse_unsupported`, `refusal_min_terms` | Combined refusal, enabled by default, and a positive useful-term threshold (see [packaged defaults](../capalith/settings-defaults.json)). A sufficiently detailed query (at least that many useful terms) with an observed semantic miss and fewer than that many distinct useful terms in the nearest name/description says `no_match`. Token-shape, hidden-word and scoped-frequency rules qualify terms. Short keyword queries and strong declared evidence preserve lexical results below the gate. No observed semantic miss means this rule does not refuse. |
+| `answer` | `refuse_unsupported`, `refusal_min_terms` | Combined refusal, off by default (opt in with `refuse_unsupported = true`), and a positive useful-term threshold (see [packaged defaults](../capalith/settings-defaults.json)). A sufficiently detailed query (at least that many useful terms) with an observed semantic miss and fewer than that many distinct useful terms in the nearest name/description says `no_match`. Token-shape, hidden-word and scoped-frequency rules qualify terms. Short keyword queries and strong declared evidence preserve lexical results below the gate. No observed semantic miss means this rule does not refuse. |
 | `answer` | `good_from` | A number from 0 to 1. The default BGE model enables it at `0.70`; the Arctic profile leaves it at `0.0` (off) until calibrated. A first result with enough useful name/description terms (`good_min_terms`) and a meaning score at or above the enabled threshold reads `good`. This also enables its task-start hint. An explicit user value wins over the profile; `0` restores uncertain free answers and silences those hints. The value belongs to the embedding model and catalog: see `semantic.profile`. Earlier one-word measurements do not calibrate this stricter rule. |
 | `answer.messages` | `exact`, `good`, `possible`, `close`, `weak`, `no_match`, `no_match_nearest` | The sentence after each status. Only `{name}`, `{nearest}`, `{signal}` (the reason the rule gave), `{sent}` and `{total}` may appear in them. `no_match_nearest` replaces `no_match` when AI ranking was shown only the nearest skills (`ranking.roster.sent` is below `total`): "None of the {sent} nearest skills fits this task. Carry on without one." |
 

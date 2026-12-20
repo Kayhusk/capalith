@@ -8,7 +8,7 @@ from tests.test_answer import candidate, result
 
 class FreeRefusalTests(unittest.TestCase):
     def setUp(self):
-        self.config = {**defaults()['answer']}
+        self.config = {**defaults()['answer'], 'refuse_unsupported': True}
 
     def record(self, description='Save timestamps from editor buffers.', query='simulate comet orbit from meteor timestamps'):
         value = result([candidate('editor-log', description=description, description_hits=1)], query=query)
@@ -19,6 +19,9 @@ class FreeRefusalTests(unittest.TestCase):
         status, signal = answer.judge(self.record(), self.config)
         self.assertEqual('no_match', status)
         self.assertIn('semantic', signal)
+
+    def test_default_keeps_the_nearest_result_available_without_refusal_opt_in(self):
+        self.assertEqual('possible', answer.judge(self.record(), defaults()['answer'])[0])
 
     def test_strong_declared_lexical_evidence_keeps_a_below_gate_match_available(self):
         value = self.record(description='Simulate comet orbit from meteor timestamps.')
@@ -54,7 +57,7 @@ class FreeRefusalTests(unittest.TestCase):
         value['candidates'][0]['score']['ai_relevance'] = .99
         self.assertEqual('good', answer.judge(value, self.config)[0])
 
-    def test_the_owner_can_disable_the_default_unsupported_refusal(self):
+    def test_the_owner_can_disable_an_opted_in_unsupported_refusal(self):
         self.assertEqual('possible', answer.judge(self.record(), {**self.config,'refuse_unsupported':False})[0])
 
     def test_refusal_evidence_threshold_must_be_positive(self):
