@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Free lexical ranking now orders declared name/description matches before incidental instruction/reference matches, using a scoped temporary SQLite FTS5 index without changing the catalog. Exact names, body-only lookup, source precedence and pagination remain available. `search.metadata_first = false` restores the previous order; metadata field weights are configurable. Quality and cross-platform performance remain subject to evaluation.
 - Automatic-mode `config_show` now includes `catalog.present_artifacts: 0` in its preview during first preparation, matching the count already shown before preparation and in ready snapshots.
 - A suggestion worker reply with invalid UTF-8 now reports `suggestion_invalid_response` instead of `suggestion_invalid_input`; unreadable task input keeps the input diagnostic.
 - The existing direct-backend wheel recipe now installs setuptools from a hash-checked build-only lock. Ordinary isolated frontend builds still use the version pin in pyproject.toml without enforcing that archive hash.

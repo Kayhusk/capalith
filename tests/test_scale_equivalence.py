@@ -1,11 +1,12 @@
-"""The search's order is the same as before the word and meaning passes were done in arrays.
+"""Legacy search order matches the implementation before word/meaning passes used arrays.
 
 `golden_order.json` holds, for seeded random catalogs (tie-heavy text, repeated names, several sources, seeded vectors
 that are complete, partial or absent) and seeded random queries (some an exact skill name, some with a source scope,
 every page, several page sizes), what the previous implementation (per-row sorting and fusing in Python) returned: the
 names in order on every page, the retrieval method and the fused scores. It was produced by that implementation (tag
 `golden_source`); this test builds the same catalogs and compares every page. The model is replaced by seeded query
-vectors, so only the ranking code is compared.
+vectors, so only the ranking code is compared. The user setting metadata_first=false
+selects that historical policy; metadata-first behavior has separate directed tests.
 """
 from __future__ import annotations
 
@@ -135,12 +136,16 @@ def summarize(base: Path, sources: list[str], number: int, queries: int = QUERIE
 def golden_run() -> dict[str, list]:
     with tempfile.TemporaryDirectory() as directory, patch.object(store_module, "_semantic_query_vector", _query_vector), \
             patch.dict(os.environ, {"CAPALITH_SEMANTIC_MODEL": "/missing-capalith-test-model"}):
-        out: dict[str, list] = {}
-        for number in range(CATALOGS):
-            base = Path(directory) / f"c{number}"
-            base.mkdir()
-            out.update(summarize(base, build_catalog(base, number), number))
-        return out
+        config = Path(directory) / 'legacy.toml'
+        config.write_text('[search]\nmetadata_first=false\n')
+        config.chmod(0o600)
+        with patch.dict(os.environ, {'CAPALITH_CONFIG': str(config)}):
+            out: dict[str, list] = {}
+            for number in range(CATALOGS):
+                base = Path(directory) / f"c{number}"
+                base.mkdir()
+                out.update(summarize(base, build_catalog(base, number), number))
+            return out
 
 
 class ScaleEquivalenceTests(unittest.TestCase):

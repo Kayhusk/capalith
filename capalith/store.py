@@ -2439,6 +2439,7 @@ class Store:
                         "DROP TABLE IF EXISTS temp.search_entries_filter"
                     )
                     connection.execute("DROP TABLE IF EXISTS temp.scoped_catalog_fts")
+                    connection.execute("DROP TABLE IF EXISTS temp.skill_metadata_fts")
                     connection.execute(
                         "CREATE TEMP TABLE search_entries_filter(artifact_id TEXT PRIMARY KEY,content_digest TEXT NOT NULL)"
                     )
@@ -2654,9 +2655,37 @@ class Store:
                             numpy.nonzero(counts[inverse] == 1)[0], numpy.array(sorted(best_of.values()), dtype=numpy.int64),
                         ))
                     kept_rows = positions[first_seen]
+                    metadata_ranks = numpy.full(len(entry_keys.names), numpy.inf)
+                    if search_settings["metadata_first"]:
+                        # Purpose is declared in name/description. Instruction and reference
+                        # matches remain searchable, but cannot displace a declared match
+                        # merely because their document length or vocabulary differs.
+                        if not prepared.get("metadata_fts_ready"):
+                            connection.execute(
+                                "CREATE VIRTUAL TABLE temp.skill_metadata_fts USING fts5("
+                                "artifact_id UNINDEXED,name,description,"
+                                "tokenize='unicode61 remove_diacritics 0 categories "
+                                "''L* N*'' tokenchars ''_''')"
+                            )
+                            connection.executemany(
+                                "INSERT INTO temp.skill_metadata_fts VALUES(?,?,?)",
+                                ((e["artifact_id"], e["name"], e["description"])
+                                 for e in lexical_entries.values()),
+                            )
+                            prepared["metadata_fts_ready"] = True
+                        hidden = {word.casefold() for word in load_settings()["answer"]["hide_words"]}
+                        metadata_tokens = tuple(token for token in tokens if token not in hidden)
+                        for artifact, rank in connection.execute(
+                            "SELECT artifact_id,bm25(skill_metadata_fts,0.0,?,?) "
+                            "FROM temp.skill_metadata_fts WHERE skill_metadata_fts MATCH ?",
+                            (search_settings["weights"]["name"], search_settings["weights"]["description"],
+                             fts_query(metadata_tokens)),
+                        ):
+                            metadata_ranks[entry_keys.index[str(artifact)]] = rank
                     lexical_order = first_seen[numpy.lexsort((
                         entry_keys.artifact_rank[kept_rows], entry_keys.name_rank[kept_rows],
-                        entry_keys.priority[kept_rows], row_ranks[first_seen], exact_flags[kept_rows],
+                        entry_keys.priority[kept_rows], row_ranks[first_seen],
+                        metadata_ranks[kept_rows], exact_flags[kept_rows],
                     ))]
                 if len(semantic_chosen):
                     # The lexical position (1-based) of each matched artifact, and the union of both lists, fused.

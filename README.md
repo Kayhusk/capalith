@@ -423,6 +423,12 @@ User-owned [settings](docs/settings.md) can override search, traversal, semantic
 
 Configured AI ranking compares the selected skills and verifies shortlisted instructions before accepting a match. The free path ranks BM25 and semantic matches separately, then combines those rankings. Exact names can still match below the semantic similarity threshold. If local semantic search cannot run safely, SQLite BM25 handles the free query.
 
+The lexical order now favors a skill's declared name and description over incidental
+instruction or reference matches. Those body matches remain searchable, including
+on later pages. `search.metadata_first = false` restores the earlier lexical order;
+see [field weights and limits](docs/settings.md#search-and-traversal). This is an
+ordering rule, not a guarantee that a returned skill fits.
+
 Free results also include `semantic.status`, `reason`, `indexed` and `total`. `used` confirms a semantic contribution; `no_match` means no semantic candidate passed the gate; `unavailable` names a model or vector failure. `stale` asks for `index_skills` after an incomplete index or changed model/projection. A stale index falls back to lexical search until refreshed.
 
 Only enabled sources are searched. Newer registrations win name collisions by default. Callers can pass an ordered list of source IDs to choose which sources to search and their priority. The agent decides when to search and the host controls skill loading and whether to enable AI ranking.

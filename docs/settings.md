@@ -32,12 +32,20 @@ Project files, skill contents and tool-call arguments cannot set configuration. 
 | `search` | `lexical_candidates`, `rrf_k`, `excerpt_chars` | `lexical_candidates` is kept for compatibility and has no effect: the word search reads every match once (the value must still be a positive number). `rrf_k` is the reciprocal-rank constant and `excerpt_chars` the excerpt length; both must be positive. |
 | `search` | `minimum_similarity` | Semantic gate from 0 to 1; exact skill names retain their bypass. This is not an overall no-answer threshold. |
 | `search` | `stopwords`, `operator` | A list of individual words to omit from queries, and `OR` or `AND` between the remaining words. |
-| `search.weights` | `path`, `body` | Nonnegative BM25 field weights. Names and descriptions remain in the existing indexed body; they have no separate field weights. |
+| `search` | `metadata_first` | Default `true`: order lexical matches by BM25 over skill names/descriptions first, then instruction/reference matches. Set `false` for the earlier resource-only lexical order. Exact-name precedence and semantic fusion still apply. |
+| `search.weights` | `name`, `description`, `path`, `body` | Nonnegative BM25 field weights. `name` and `description` weight the scoped temporary metadata index (defaults `3.0` and `1.0`); `path` and `body` weight the existing resource index. Metadata query terms omit `answer.hide_words` as well as `search.stopwords`; the original query and semantic projection are unchanged. |
 | `search.fusion_weights` | `lexical`, `semantic` | Nonnegative reciprocal-rank contribution weights; at least one must be positive. |
 | `search` | `cached_catalogs`, `cache_max_bytes` | Bounds on retained prepared catalogs and their estimated Python/vector bytes. Set either to zero to disable retention. This does not limit total process RSS or SQLite's own temporary storage. |
 | `traversal` | `default_limit`, `max_limit`, `max_depth` | Positive default/maximum page sizes and maximum graph depth. |
 
 Warm search reuses catalog lookups and a local vector matrix. Every search still securely opens and checks the catalog identity. A replaced file, another connection's commit, a source-scope change or a relevant configuration change invalidates preparation. The cache keeps no read transaction between calls; the next query observes a committed refresh. It does not rescan source files or create a background worker; the only timer is the one that drops the search model when it has been idle (see [Releasing the search model when idle](#releasing-the-search-model-when-idle)). A new process or evicted catalog pays preparation cost again.
+
+Metadata ranking uses SQLite temporary storage on the same prepared connection,
+with the selected sources and name precedence already applied. It does not change
+the catalog format or require reindexing. Body-only matches remain available after
+declared matches, including on later pages. A generic description match can still
+be wrong; this ordering is not confirmation. Upgrade every reader of shared
+settings before using the new keys; earlier versions reject them.
 
 ## Semantic model and index identity
 
