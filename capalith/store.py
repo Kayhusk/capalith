@@ -2657,14 +2657,14 @@ class Store:
                     kept_rows = positions[first_seen]
                     metadata_ranks = numpy.full(len(entry_keys.names), numpy.inf)
                     if search_settings["metadata_first"]:
-                        # Purpose is declared in name/description. Instruction and reference
-                        # matches remain searchable, but cannot displace a declared match
-                        # merely because their document length or vocabulary differs.
+                        # Declared purpose contributes lexical evidence. It is not an
+                        # absolute priority class: one incidental description word must
+                        # not outrank a much stronger instruction/reference match.
                         if not prepared.get("metadata_fts_ready"):
                             connection.execute(
                                 "CREATE VIRTUAL TABLE temp.skill_metadata_fts USING fts5("
                                 "artifact_id UNINDEXED,name,description,"
-                                "tokenize='unicode61 remove_diacritics 0 categories "
+                                "tokenize='porter unicode61 remove_diacritics 0 categories "
                                 "''L* N*'' tokenchars ''_''')"
                             )
                             connection.executemany(
@@ -2682,10 +2682,12 @@ class Store:
                              fts_query(metadata_tokens)),
                         ):
                             metadata_ranks[entry_keys.index[str(artifact)]] = rank
+                    metadata_values = metadata_ranks[kept_rows]
+                    metadata_values = numpy.where(numpy.isfinite(metadata_values), metadata_values, 0.0)
+                    combined_rank = row_ranks[first_seen] + search_settings["weights"]["metadata"] * metadata_values
                     lexical_order = first_seen[numpy.lexsort((
                         entry_keys.artifact_rank[kept_rows], entry_keys.name_rank[kept_rows],
-                        entry_keys.priority[kept_rows], row_ranks[first_seen],
-                        metadata_ranks[kept_rows], exact_flags[kept_rows],
+                        entry_keys.priority[kept_rows], combined_rank, exact_flags[kept_rows],
                     ))]
                 if len(semantic_chosen):
                     # The lexical position (1-based) of each matched artifact, and the union of both lists, fused.

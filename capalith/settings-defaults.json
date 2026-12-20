@@ -11,6 +11,7 @@
     "metadata_first": true,
     "operator": "OR",
     "weights": {
+      "metadata": 1.0,
       "name": 3.0,
       "description": 1.0,
       "path": 3.0,
@@ -37,7 +38,7 @@
     "download_bytes": 67415030,
     "idle_release_seconds": 300.0,
     "projection": {
-      "body_chars": 64,
+      "body_chars": 2048,
       "version": 1
     },
     "model": {
@@ -224,8 +225,7 @@
     "operational_patterns": [
       "(?i)^(?:queue handoff|watchdog reminder)\\s*:",
       "(?i)^(?:lead:\\s*)?continuity check\\s*\\(\\s*information only\\s*\\)",
-      "(?i)^(?:fyi\\s*[:,-]?\\s*)?(?:no (?:action|edits?) (?:is |are )?(?:needed|required)|nothing (?:is )?(?:needed|required))[.!]?\\s*$",
-      "(?is)^(?:lead:\\s*)?(?:the\\s+)?(?:\\w+['’]s\\s+)?review\\s+(?:row|item|status)\\b(?!.*(?:^|[.!?;\\n])\\s*(?:(?:please|now|then|next)\\s+)?(?:implement|build|fix|write|create|deploy|investigate|debug|design)\\b)(?=.*\\b(?:accepted|closed)\\b)(?=.*\\bno\\s+(?:edits?|changes?|action)\\b[^.!?\\n]*\\b(?:needed|required)\\b)"
+      "(?i)^(?:fyi\\s*[:,-]?\\s*)?(?:no (?:action|edits?) (?:is |are )?(?:needed|required)|nothing (?:is )?(?:needed|required))[.!]?\\s*$"
     ],
     "timeout_seconds": 2.0,
     "max_input_bytes": 65536,

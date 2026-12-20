@@ -1,4 +1,4 @@
-"""Declared purpose outranks incidental instructions without losing body lookup."""
+"""Declared purpose contributes evidence without losing instruction lookup."""
 import os
 from pathlib import Path
 import tempfile
@@ -32,19 +32,24 @@ class MetadataSearchTests(unittest.TestCase):
         scan_local_source(self.store, source.id)
         return source
 
-    def test_declared_purpose_precedes_incidental_body_and_pages_remain_complete(self):
+    def test_strong_declared_purpose_is_boosted_and_pages_remain_complete(self):
         make_catalog_skill(self.root/'skills', 'ledger-tool',
                            description='Compare ledger transactions and reconcile balances.',
                            body='Unrelated implementation details. ' * 1000)
         make_catalog_skill(self.root/'skills', 'incidental', description='Render charts.',
                            body='Please compare ledger transactions and reconcile balances before closing monthly books.')
+        for i in range(3):
+            make_catalog_skill(self.root/'skills', f'chart-tool-{i}',
+                               description='Render colorful plots.', body='Charts and colors.')
         self.prepare()
-        query = 'Please compare ledger transactions and reconcile balances before closing monthly books'
+        query = 'Compare ledger transactions and reconcile balances'
         first = self.store.discover(query, limit=1)
         self.assertEqual('ledger-tool', first['candidates'][0]['name'])
         following = self.store.discover(query, limit=1, offset=1,
                                         view_id=first['retrieval']['view_id'])
         self.assertEqual(['incidental'], [c['name'] for c in following['candidates']])
+        self.config.write_text('[semantic]\nenabled=false\n[search]\nmetadata_first=false\n')
+        self.assertEqual('incidental', self.store.discover(query)['candidates'][0]['name'])
 
     def test_instruction_only_lookup_and_exact_common_word_name_are_retained(self):
         make_catalog_skill(self.root/'skills', 'how', description='Explain systems.')
@@ -53,6 +58,29 @@ class MetadataSearchTests(unittest.TestCase):
         self.prepare()
         self.assertEqual('how', self.store.discover('how')['candidates'][0]['name'])
         self.assertEqual('ledger-tool', self.store.discover('narwhal checksum')['candidates'][0]['name'])
+
+    def test_one_generic_description_word_cannot_categorically_beat_specific_body_evidence(self):
+        make_catalog_skill(self.root/'skills', 'how', description='Does only this thing.')
+        make_catalog_skill(self.root/'skills', 'failure-diagnosis', description='Debug hard crashes.',
+                           body='Why does this crash only after the second request? Trace the repeated request failure.')
+        self.prepare()
+        result = self.store.discover('Why does this crash only after the second request?')
+        self.assertEqual('failure-diagnosis', result['candidates'][0]['name'])
+
+    def test_declared_purpose_recognizes_english_inflections(self):
+        make_catalog_skill(self.root/'skills', 'motion-performance',
+                           description='Investigate an animation that stutters.',
+                           body='Performance help for your page. ' * 20)
+        make_catalog_skill(self.root/'skills', 'phone-layout',
+                           description='Adjust page layouts for mobile screens.',
+                           body='This page is for mobile devices.')
+        for i in range(4):
+            make_catalog_skill(self.root/'skills', f'phone-colors-{i}',
+                               description='Choose page colors for mobile screens.',
+                               body='Color help for your mobile page.')
+        self.prepare()
+        result = self.store.discover('Page animations stutter on mobile')
+        self.assertEqual('motion-performance', result['candidates'][0]['name'])
 
     def test_scoped_metadata_does_not_include_an_excluded_source(self):
         make_catalog_skill(self.root/'skills', 'ledger-tool', description='Compare ledger transactions.')

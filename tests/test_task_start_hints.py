@@ -77,7 +77,7 @@ class TaskStartHintTests(unittest.TestCase):
                 self.assertEqual('', result.stdout)
                 self.assertIn('suggestion_catalog_unavailable:', result.stderr)
 
-    def test_closed_review_without_action_is_quiet_but_a_following_task_is_not(self):
+    def test_review_prose_cannot_categorically_suppress_search_or_following_work(self):
         body = ('Review item has been accepted and closed. '
                 'No edits or further checks are required. Keep the queue order.')
         owned = ("Lead: the group's review row is accepted and closed. "
@@ -90,12 +90,22 @@ class TaskStartHintTests(unittest.TestCase):
                       self.envelope(described) + footer):
             with self.subTest(query=query):
                 value = self.command(query)
-                self.assertEqual((0, '', ''), (value.returncode, value.stdout, value.stderr))
+                self.assertEqual((0, ''), (value.returncode, value.stdout))
+                self.assertIn('suggestion_catalog_unavailable:', value.stderr)
         for query in (self.envelope(body + ' Please implement the next migration.') + footer,
                       self.envelope(owned + ' Design the next schema.') + footer,
+                      self.envelope(body + ' Please refactor the settings loader.') + footer,
+                      self.envelope(body + '\nNext, investigate the failing deploy.') + footer,
                       self.envelope('Write a review-row parser. Example: ' + body) + footer):
             with self.subTest(query=query):
                 self.assertIn('suggestion_catalog_unavailable:', self.command(query).stderr)
+
+    def test_review_prose_with_many_blank_lines_reaches_search_without_gate_timeout(self):
+        query = 'The review row is accepted and closed, no edits needed.' + '\n' * 16000 + 'End of status.'
+        result = self.command(query)
+        self.assertEqual((0, ''), (result.returncode, result.stdout))
+        self.assertIn('suggestion_catalog_unavailable:', result.stderr)
+        self.assertNotIn('suggestion_timeout:', result.stderr)
 
     def test_a_notice_inside_a_work_envelope_does_not_override_the_outer_task(self):
         query = self.envelope('Write a parser for these notices:\n' + self.envelope('Queue handoff: sample.'))

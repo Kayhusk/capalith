@@ -65,9 +65,8 @@ uncertain and silence their hints. Explicit routing notices and standalone
 no-action messages are skipped before catalog access; the owner can configure
 `suggestion.operational_patterns`. A real request inside a message envelope
 still searches. These are narrow notice patterns, not a general task classifier.
-Closed-review notices must explicitly say no action or edits are needed; a
-following action sentence keeps the search path. Possessive review-row names
-and mentions of already filed design notes still count as notices. Equal fused scores
+Review prose goes through ordinary search: a closed-review sentence cannot
+categorically suppress a following task. Equal fused scores
 within a source priority use metadata lexical order before alphabetical order
 when `search.metadata_ties` and `search.metadata_first` are enabled.
 
@@ -436,13 +435,21 @@ User-owned [settings](docs/settings.md) can override search, traversal, semantic
 
 Configured AI ranking compares the selected skills and verifies shortlisted instructions before accepting a match. The free path ranks BM25 and semantic matches separately, then combines those rankings. Exact names can still match below the semantic similarity threshold. If local semantic search cannot run safely, SQLite BM25 handles the free query.
 
-The lexical order now favors a skill's declared name and description over incidental
-instruction or reference matches. Those body matches remain searchable, including
-on later pages. `search.metadata_first = false` restores the earlier lexical order;
+The lexical order combines resource BM25 with a configurable BM25 contribution
+from the skill's declared name and description. A single incidental description
+word does not create an absolute priority class. English inflections are matched
+in the metadata index. Instruction and reference matches remain searchable,
+including on later pages. `search.metadata_first = false` restores resource-only lexical order;
 see [field weights and limits](docs/settings.md#search-and-traversal). This is an
 ordering rule, not a guarantee that a returned skill fits.
 
 Free results also include `semantic.status`, `reason`, `indexed` and `total`. `used` confirms a semantic contribution; `no_match` means no semantic candidate passed the gate; `unavailable` names a model or vector failure. `stale` asks for `index_skills` after an incomplete index or changed model/projection. A stale index falls back to lexical search until refreshed.
+
+The default projection now includes up to 2048 body characters, previously 64,
+using the same local model. Existing catalogs need one index refresh before
+semantic ranking and its hints resume. An explicit `--db` connection never
+rebuilds its catalog. Set `semantic.projection.body_chars = 64` to retain the
+older projection; see [index identity](docs/settings.md#semantic-model-and-index-identity).
 
 Only enabled sources are searched. Newer registrations win name collisions by default. Callers can pass an ordered list of source IDs to choose which sources to search and their priority. The agent decides when to search and the host controls skill loading and whether to enable AI ranking.
 

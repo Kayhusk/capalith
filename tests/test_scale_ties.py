@@ -35,7 +35,7 @@ def add_vectors(store: Store, vectors: dict) -> None:
             projection = semantic.projection(row["name"], row["description"], row["skill_text"])
             connection.execute(
                 "INSERT OR REPLACE INTO catalog_semantic_vectors VALUES(?,?,?,?,?,?,?)",
-                (row["artifact_id"], row["content_digest"], CATALOG_FORMAT_VERSION, semantic.MODEL_KEY,
+                (row["artifact_id"], row["content_digest"], CATALOG_FORMAT_VERSION, semantic.model_key(),
                  semantic.projection_digest(projection), semantic.DIMENSIONS, vector.tobytes()),
             )
         connection.execute("COMMIT")

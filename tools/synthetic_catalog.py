@@ -21,6 +21,7 @@ def main() -> None:
     import numpy as np
     from capalith import semantic
     from capalith.catalog import CATALOG_FORMAT_VERSION
+    from capalith.settings import settings_snapshot
     from capalith.store import Store
 
     if args.database.exists():
@@ -38,9 +39,10 @@ def main() -> None:
         # does not start a transaction. Match native scan's explicit transaction
         # rather than fsyncing each synthetic row as its own transaction.
         connection.execute("BEGIN IMMEDIATE")
-        with connection:
+        with settings_snapshot(), connection:
+            model_key, dimensions = semantic.model_key(), semantic.dimensions()
             for start in range(0, args.count, 1000):
-                vectors = rng.normal(size=(min(1000,args.count-start),semantic.DIMENSIONS)).astype("<f4")
+                vectors = rng.normal(size=(min(1000,args.count-start),dimensions)).astype("<f4")
                 vectors /= np.linalg.norm(vectors, axis=1)[:,None]
                 for offset, vector in enumerate(vectors):
                     index = start + offset
@@ -54,7 +56,7 @@ def main() -> None:
                     connection.execute("INSERT INTO catalog_entries VALUES(?,?,?,?,?,?,?,?,?)", (artifact,digest,CATALOG_FORMAT_VERSION,"ready",name,description,"",text,None))
                     connection.execute("INSERT INTO catalog_resources VALUES(?,?,?,?,?,?,?)", (artifact,digest,CATALOG_FORMAT_VERSION,"SKILL.md","text",None,text))
                     projection = semantic.projection(name,description,text)
-                    connection.execute("INSERT INTO catalog_semantic_vectors VALUES(?,?,?,?,?,?,?)", (artifact,digest,CATALOG_FORMAT_VERSION,semantic.MODEL_KEY,semantic.projection_digest(projection),semantic.DIMENSIONS,vector.tobytes()))
+                    connection.execute("INSERT INTO catalog_semantic_vectors VALUES(?,?,?,?,?,?,?)", (artifact,digest,CATALOG_FORMAT_VERSION,model_key,semantic.projection_digest(projection),dimensions,vector.tobytes()))
                     connection.execute("INSERT INTO catalog_fts VALUES(?,?,?,?,?,?)", (artifact,digest,CATALOG_FORMAT_VERSION,"SKILL.md","SKILL.md",text))
             # This fixture has one enabled source and unique current names.
             # Its search projection is therefore exactly the complete file
