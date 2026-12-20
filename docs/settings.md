@@ -166,8 +166,8 @@ ordinary confidence judgment. A skipped notice emits no hint, catalog diagnostic
 search usage event or generated-suggestion receipt. Upgrade shared readers before
 adding `operational_patterns`; older versions reject the key.
 
-Enable arrival hooks only when the host filters pure notices before calling
-Capalith. Skip "Blocker resolved; check your queue." and pass "Design a database
+Enable arrival hooks only when the host filters pure notices, including bare
+short replies, before calling Capalith. Skip "Blocker resolved; check your queue." and pass "Design a database
 migration and verify rollback." A wrap-up or coordination notice can itself
 match a workflow skill: body extraction removes routing evidence but does not
 decide whether the body is a new task. The host owns that decision.

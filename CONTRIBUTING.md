@@ -1,6 +1,6 @@
 # Contributing to Capalith
 
-Thanks for looking. Capalith is a young project, so the most useful things you can send are clear bug reports, small fixes and test cases. Version 0.2.3 is alpha software supporting native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. See the [platform coverage and limits](README.md#connect-and-use).
+Thanks for looking. Capalith is a young project, so the most useful things you can send are clear bug reports, small fixes and test cases. Version 0.2.4 is alpha software supporting native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. See the [platform coverage and limits](README.md#connect-and-use).
 
 ## Before you start
 
