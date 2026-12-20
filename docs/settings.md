@@ -146,25 +146,25 @@ These settings apply only to `capalith suggest`, not ordinary CLI or MCP searche
 | Key | Meaning |
 | --- | --- |
 | `suggestion.allow_paid` | Off by default. Reuse a valid AI view or fall back to free search, without calling a provider. Turning this on permits the already configured ranking route to make new requests; it does not configure a transport, credential, spending cap or ledger. |
-| `suggestion.operational_patterns` | Trusted regular expressions matched at the beginning of the notice body before opening the catalog or model. Packaged patterns skip queue-handoff/watchdog routing notices, explicit information-only continuity notices and standalone no-action messages. Review prose goes through ordinary search, including any following task; the closed-review pattern has been removed. Lists replace defaults; `[]` disables filtering. Invalid patterns produce a redacted settings diagnostic. Matching runs inside the existing bounded worker. |
+| `suggestion.operational_patterns` | Trusted regular expressions matched at the beginning of the extracted task body or queue summary before opening the catalog or model. Packaged patterns skip queue-handoff/watchdog routing notices without a task summary, explicit information-only continuity notices and standalone no-action messages. Review prose goes through ordinary search, including any following task; the closed-review pattern has been removed. Lists replace defaults; `[]` disables pattern filtering, while structural envelope extraction still applies. Invalid patterns produce a redacted settings diagnostic. Matching runs inside the existing bounded worker. |
 | `suggestion.timeout_seconds` | Positive finite operation budget from worker startup through search and worker exit. The ranking deadline leaves its existing accounting grace inside this budget; local retrieval and cache access also consume it. Imports, settings parsing and reading standard input happen before the budget starts; set a whole-command timeout in the host. |
 | `suggestion.max_input_bytes` | Positive UTF-8 byte limit for task or hook input. The reader accepts at most this many plus one characters before measuring bytes, so reading itself is bounded; an oversized input is silent. |
 | `suggestion.max_output_bytes` | Positive byte cap on the worker's JSON response. Overflow discards the whole response. The final text adds a fixed untrusted-content label and a newline. |
 
 Only `exact` or `good` answers produce context. The existing answer limits and status thresholds apply; unranked redirect additions are omitted. The command opens an existing catalog read-only and never prepares one. On handled errors it emits a diagnostic to standard error, no context, and exits zero. Input schema, host responsibilities and paid-timeout limits are in the [README](../README.md#optional-task-arrival-suggestions-023).
 
-Notice classification unwraps only one complete outer `From`/`To`/`Sent` envelope
-followed by `---`, optionally preceded by an urgency marker. The original query
-is still used for search. Embedded examples or a real work request ahead of a
+Suggestions unwrap only one complete outer `From`/`To`/`Sent` envelope
+followed by `---`, optionally preceded by an urgency marker. A final `---` plus
+one routing reply or router attribution line is removed. A native
+`Queue handoff: qitem-... - check your queue. Summary: ...` supplies its summary
+as the task. Both notice patterns and suggestion search use this payload, so
+headers, routing row IDs and reply commands supply no match evidence. Ordinary
+CLI/MCP discovery is unchanged. Embedded examples or a real work request ahead of a
 quoted envelope do not become routing notices. This conservative filter is not
 a general detector of task intent: messages outside these patterns still use
 ordinary confidence judgment. A skipped notice emits no hint, catalog diagnostic,
 search usage event or generated-suggestion receipt. Upgrade shared readers before
 adding `operational_patterns`; older versions reject the key.
-
-The review notice pattern accepts possessive owners and comma-separated no-edit
-lists. An implementation verb in a following action sentence keeps search
-available; merely mentioning filed design notes does not count as a new task.
 
 The optional usage log records completed suggestion searches as tool `suggest`. That means a search completed; it does not attest that a host showed a suggestion, that an agent opened a skill or that a review found it useful. A killed worker can leave no search record.
 

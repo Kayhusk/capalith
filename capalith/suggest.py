@@ -36,7 +36,7 @@ class SuggestionFailure(Exception):
 
 
 def _notice_body(query: str) -> str:
-    """Classify only a complete outer routing envelope; search keeps the original task."""
+    """Read a complete outer envelope and queue summary, leaving task text intact."""
     lines = query.strip().splitlines()
     if lines and re.fullmatch(r"Urgent \(marked by [^\n]+\):", lines[0]):
         lines = lines[1:]
@@ -45,8 +45,19 @@ def _notice_body(query: str) -> str:
     if separator and len(fields) == 3 and all(
         line.startswith(field + ': ') for line, field in zip(fields, ('From', 'To', 'Sent'))
     ):
-        return body.lstrip()
-    return query.strip()
+        payload, footer_separator, footer = body.rpartition('\n---\n')
+        if (footer_separator and len(footer.strip().splitlines()) == 1
+                and footer.lstrip().startswith(('↩ Reply: ', '↩ Sent by ', 'Reply: '))):
+            body = payload
+    else:
+        body = query.strip()
+    routing, summary_separator, summary = body.partition('Summary:')
+    if summary_separator and re.fullmatch(
+        r"\s*Queue handoff:\s+qitem-[A-Za-z0-9_-]+\s+-\s+check your queue\.\s*",
+        routing, re.IGNORECASE,
+    ):
+        body = summary
+    return body.strip()
 
 
 def _suggest(database: Path, query: str, deadline: float, task_id: str | None) -> dict[str, Any]:
@@ -55,12 +66,12 @@ def _suggest(database: Path, query: str, deadline: float, task_id: str | None) -
         # The outer process bounds pattern matching as well as search. A routed
         # notice needs no catalog/model access and produces no search receipt.
         body = _notice_body(query)
-        if any(re.match(pattern, body) for pattern in config["suggestion"]["operational_patterns"]):
+        if not body or any(re.match(pattern, body) for pattern in config["suggestion"]["operational_patterns"]):
             return {"text": "", "unrecorded_observations": 0, "receipt": None}
         limit = min(config["answer"]["default_limit"], config["search"]["default_limit"])
         started = time.perf_counter()
         store = Store(database, read_only=True)
-        result = store.discover(query, limit=limit, cache_only=not config["suggestion"]["allow_paid"], deadline=deadline)
+        result = store.discover(body, limit=limit, cache_only=not config["suggestion"]["allow_paid"], deadline=deadline)
         status, _ = answer.judge(result, config["answer"])
         text = ""
         unrecorded = 0

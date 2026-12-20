@@ -66,8 +66,12 @@ The default BGE model now enables that rule, requiring useful declared evidence
 as well as semantic confidence. Set `answer.good_from = 0` to keep free matches
 uncertain and silence their hints. Explicit routing notices and standalone
 no-action messages are skipped before catalog access; the owner can configure
-`suggestion.operational_patterns`. A real request inside a message envelope
-still searches. These are narrow notice patterns, not a general task classifier.
+`suggestion.operational_patterns`. Suggestions search the body of a complete
+outer `From`/`To`/`Sent` envelope, without its single routing reply/footer line.
+For a native `Queue handoff: qitem-... - check your queue. Summary: ...`, the
+summary supplies the task. Real work in that summary still searches; headers,
+row routing and reply commands cannot supply match evidence. Ordinary CLI/MCP
+discovery keeps its original query. These are narrow notice patterns, not a general task classifier.
 Review prose goes through ordinary search: a closed-review sentence cannot
 categorically suppress a following task. Equal fused scores
 within a source priority use metadata lexical order before alphabetical order

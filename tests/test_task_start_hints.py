@@ -77,6 +77,50 @@ class TaskStartHintTests(unittest.TestCase):
                 self.assertEqual('', result.stdout)
                 self.assertIn('suggestion_catalog_unavailable:', result.stderr)
 
+    def test_queue_handoff_summaries_with_work_reach_search(self):
+        body = ('Queue handoff: qitem-invented-1234 - check your queue. '
+                'Summary: Design database schema migrations safely.')
+        for query in (body, self.envelope(body),
+                      'Urgent (marked by reviewer):\n' + self.envelope(body)):
+            with self.subTest(query=query):
+                self.assertIn('suggestion_catalog_unavailable:', self.command(query).stderr)
+
+    def test_empty_envelope_or_summary_needs_no_catalog(self):
+        for body in ('', 'Queue handoff: qitem-invented-1234 - check your queue. Summary: '):
+            query = self.envelope(body) + '\n---\n↩ Reply: rig send reviewer@example "..."'
+            with self.subTest(body=body):
+                result = self.command(query)
+                self.assertEqual((0, '', ''), (result.returncode, result.stdout, result.stderr))
+                self.assertFalse(self.database.exists())
+
+    def test_routing_headers_and_reply_lines_cannot_supply_hint_evidence(self):
+        make_catalog_skill(self.root / 'skills', 'schema-helper',
+                           description='Design database schema migrations safely.')
+        with patch.dict(os.environ, self.environment, clear=True), patch(
+            'capalith.semantic.embed_documents', side_effect=lambda texts: tuple(VECTOR for _ in texts)
+        ), patch('capalith.store._semantic_query_vector', return_value=QUERY):
+            store = Store(self.database)
+            store.initialize()
+            scan_local_source(store, store.add_local_source(self.root / 'skills').id)
+            before = self.database.read_bytes()
+            work = 'Design database schema migrations safely.'
+            expected = _suggest(self.database, work, time.monotonic() + 5, None)['text']
+            self.assertIn('schema-helper', expected)
+            for body in ('thanks, received', 'check your queue', 'wake fired',
+                         'Blocker qitem-invented-1234 resolved.'):
+                query = ('From: schema-migrations@example\nTo: database-design@example\n'
+                         'Sent: synthetic\n---\n' + body + '\n---\n'
+                         '↩ Reply: rig send schema-migrations@example "..."')
+                with self.subTest(body=body):
+                    self.assertEqual('', _suggest(self.database, query, time.monotonic() + 5, None)['text'])
+            for body in (work, 'Queue handoff: qitem-invented-1234 - check your queue. Summary: ' + work):
+                query = self.envelope(body) + '\n---\n↩ Reply: rig send reviewer@example "..."'
+                with self.subTest(body=body):
+                    self.assertEqual(expected, _suggest(self.database, query, time.monotonic() + 5, None)['text'])
+            self.assertEqual(expected, _suggest(self.database,
+                self.envelope('thanks, received\n---\n↩ ' + work), time.monotonic() + 5, None)['text'])
+            self.assertEqual(before, self.database.read_bytes())
+
     def test_review_prose_cannot_categorically_suppress_search_or_following_work(self):
         body = ('Review item has been accepted and closed. '
                 'No edits or further checks are required. Keep the queue order.')
