@@ -64,13 +64,13 @@ def settings_operation(function):
 
 @lru_cache(maxsize=1)
 def defaults() -> dict[str, Any]:
-    return json.loads(Path(__file__).with_name("settings-defaults.json").read_text())
+    return json.loads(Path(__file__).with_name("settings-defaults.json").read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def profiles() -> dict[str, Any]:
     """Selectable embedding models. The default profile is the model in the packaged defaults."""
-    return json.loads(Path(__file__).with_name("model-profiles.json").read_text())
+    return json.loads(Path(__file__).with_name("model-profiles.json").read_text(encoding="utf-8"))
 
 
 def _apply_profile(config: dict[str, Any], supplied: dict[str, Any]) -> None:

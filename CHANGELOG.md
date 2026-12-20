@@ -2,6 +2,8 @@
 
 ## 0.2.4 (2026-12-20)
 
+- CLI input, hints and diagnostics use UTF-8 independently of the process locale, including Windows pipes. Unicode envelope reply markers and skill descriptions are preserved; malformed UTF-8 task input remains a redacted input diagnostic. Text-mode test subprocesses also select UTF-8 explicitly.
+
 - Better free search ranking: the right skill appeared in the top four on 20/20 long and 13/13 short unseen work requests for one catalog. These are measured sets, not a guarantee for another catalog.
 - Task-start hints read through OpenRig message envelopes. On 16 unseen messages they gave useful hints on 6/8 work requests, with no wrong-skill work hints. One of 8 pure notices, a bare short reply, still produced a false hint; all seven enveloped notices stayed silent. Use hint hooks only with a host that skips pure notices, bare short replies included. The host decides which messages are work.
 

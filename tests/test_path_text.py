@@ -77,7 +77,7 @@ class SettingsErrorTextTests(unittest.TestCase):
                 root = Path(directory)
                 path = writable_settings(root, name)
                 done = subprocess.run([sys.executable, "-m", "capalith", "--db", str(root / "c.sqlite3"), "--config", str(path), "discover", "q"],
-                                      cwd=PROJECT_ROOT, env=isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root)}), capture_output=True, text=True)
+                                      cwd=PROJECT_ROOT, env=isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root)}), capture_output=True, text=True, encoding="utf-8", errors="strict")
                 self.assertEqual(2, done.returncode, done.stderr)
                 lines = done.stderr.strip().splitlines()
                 self.assertEqual(1, len(lines), repr(done.stderr))

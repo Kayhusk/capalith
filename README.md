@@ -82,6 +82,9 @@ when `search.metadata_ties` and `search.metadata_first` are enabled.
 
 With `--hook`, standard input is a JSON object with `hook_event_name: "UserPromptSubmit"` and a string `prompt`; other fields are ignored. Without it, input is plain task text. Nonempty standard output is plain context for the agent, not an instruction to activate a skill or block a prompt. Invalid or empty input is silent. Handled configuration, argument and worker failures exit zero with diagnostics on standard error, so they cannot return the hosts' prompt-blocking exit code. A process killed by its host or operating system can still exit abnormally.
 
+CLI input, hints and diagnostics use UTF-8, including through Windows pipes.
+Malformed UTF-8 task input produces a short diagnostic without echoing the input.
+
 Suggestions make **no new paid requests by default**. They reuse a valid existing AI view or use free search; an unfamiliar task can therefore stay silent. Enabling ordinary AI search alone does not opt task-arrival suggestions into spending. The owner can separately set `suggestion.allow_paid = true` in trusted user settings after choosing a transport and its budget controls. An uncached AI search can then make the existing two provider requests, with no automatic retry. Queries and skill text follow the [existing AI data and cache contract](docs/ranking.md).
 
 The configurable operation budget covers the child search, including ranking, and cleanup stops its nested ranking worker on timeout. It starts after settings and bounded input are read; it does not cover imports or a stalled input stream. The host must set its own whole-command timeout. Input and worker output are bounded by [suggestion settings](docs/settings.md#task-arrival-suggestions); no partial worker output is forwarded. A timed-out paid request can still be charged, and a missing usage receipt is unknown spend.

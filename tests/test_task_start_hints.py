@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -46,7 +47,7 @@ class TaskStartHintTests(unittest.TestCase):
     def command(self, query):
         return subprocess.run(
             [sys.executable, '-m', 'capalith', 'suggest', '--db', str(self.database)],
-            input=query, text=True, capture_output=True, cwd=PROJECT_ROOT,
+            input=query, text=True, encoding="utf-8", errors="strict", capture_output=True, cwd=PROJECT_ROOT,
             env=self.environment, timeout=8,
         )
 
@@ -92,6 +93,22 @@ class TaskStartHintTests(unittest.TestCase):
                 result = self.command(query)
                 self.assertEqual((0, '', ''), (result.returncode, result.stdout, result.stderr))
                 self.assertFalse(self.database.exists())
+
+    def test_utf8_envelopes_are_read_independently_of_the_process_code_page(self):
+        query = self.envelope('') + '\n---\n↩ Reply: synthetic 漢字 🧪'
+        for codec in ('cp1252', 'ascii'):
+            for hook in (False, True):
+                with self.subTest(codec=codec, hook=hook):
+                    payload = json.dumps({'hook_event_name': 'UserPromptSubmit', 'prompt': query},
+                                         ensure_ascii=False) if hook else query
+                    result = subprocess.run(
+                        [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest',
+                         '--db', str(self.database), *(['--hook'] if hook else [])],
+                        input=payload.encode('utf-8'), capture_output=True, cwd=PROJECT_ROOT,
+                        env={**self.environment, 'PYTHONIOENCODING': codec}, timeout=8,
+                    )
+                    self.assertEqual((0, b'', b''), (result.returncode, result.stdout, result.stderr))
+                    self.assertFalse(self.database.exists())
 
     def test_routing_headers_and_reply_lines_cannot_supply_hint_evidence(self):
         make_catalog_skill(self.root / 'skills', 'schema-helper',

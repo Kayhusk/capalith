@@ -74,7 +74,7 @@ class SuggestTests(unittest.TestCase):
     def run_command(self, task, *args):
         return subprocess.run(
             [sys.executable, "-m", "capalith", "suggest", "--db", str(self.database), *args],
-            input=task, text=True, capture_output=True, cwd=PROJECT_ROOT,
+            input=task, text=True, encoding="utf-8", errors="strict", capture_output=True, cwd=PROJECT_ROOT,
             env=self.environment, timeout=10,
         )
 
@@ -174,6 +174,51 @@ class SuggestTests(unittest.TestCase):
         self.assertIn(str(self.root / "skills/zeta/SKILL.md"), result.stdout)
         self.assertLess(len(result.stdout), 1500)
         self.assertEqual(before, self.database.read_bytes())
+
+    def test_utf8_hint_text_survives_a_non_utf8_process_code_page(self):
+        description = 'Unicode guidance for 漢字 🧪 café.'
+        (self.root / 'skills/zeta/SKILL.md').write_text(
+            '---\nname: zeta\ndescription: ' + description + '\n---\n', encoding='utf-8')
+        with patch.dict(os.environ, self.environment, clear=True):
+            store = Store(self.database)
+            scan_local_source(store, store.list_sources()[0].id)
+        query = 'From: synthetic\nTo: synthetic\nSent: synthetic\n---\nzeta\n---\n↩ Reply: 漢字 🧪'
+        for codec in ('cp1252', 'ascii'):
+            for prompt, hook in (('zeta', False), (query, False), (query, True)):
+                with self.subTest(codec=codec, hook=hook, envelope=prompt == query):
+                    payload = json.dumps({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt},
+                                         ensure_ascii=False) if hook else prompt
+                    result = subprocess.run(
+                        [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest',
+                         '--db', str(self.database), *(['--hook'] if hook else [])],
+                        input=payload.encode('utf-8'), capture_output=True, cwd=PROJECT_ROOT,
+                        env={**self.environment, 'PYTHONIOENCODING': codec}, timeout=10,
+                    )
+                    self.assertEqual((0, b''), (result.returncode, result.stderr))
+                    self.assertIn('exact:', result.stdout.decode('utf-8'))
+                    self.assertIn(description, result.stdout.decode('utf-8'))
+
+    def test_utf8_argument_diagnostics_survive_a_non_utf8_process_code_page(self):
+        option = '--未知🧪'
+        result = subprocess.run(
+            [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest',
+             '--db', str(self.database), option],
+            input=b'zeta', capture_output=True, cwd=PROJECT_ROOT,
+            env={**self.environment, 'PYTHONIOENCODING': 'cp1252'}, timeout=10,
+        )
+        self.assertEqual((0, b''), (result.returncode, result.stdout))
+        self.assertIn(option, result.stderr.decode('utf-8'))
+        self.assertNotIn('Traceback', result.stderr.decode('utf-8'))
+
+    def test_invalid_utf8_on_real_stdin_is_a_redacted_input_diagnostic(self):
+        result = subprocess.run(
+            [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest', '--db', str(self.database)],
+            input=b'\xffprivate-input-detail', capture_output=True, cwd=PROJECT_ROOT,
+            env={**self.environment, 'PYTHONIOENCODING': 'cp1252'}, timeout=10,
+        )
+        self.assertEqual((0, b''), (result.returncode, result.stdout))
+        self.assertTrue(result.stderr.startswith(b'suggestion_invalid_input:'), result.stderr)
+        self.assertNotIn(b'private-input-detail', result.stderr)
 
     def test_suggestion_omits_unranked_redirect_additions(self):
         skill = self.root / "skills/zeta/SKILL.md"
