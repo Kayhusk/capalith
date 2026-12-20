@@ -58,8 +58,11 @@ Free `good` needs the configured meaning-score threshold and enough useful terms
 
 Prepare the catalog through an ordinary search first; `config_show` reports its path. This command opens that snapshot read-only: it never scans, upgrades a catalog, downloads a model or changes host configuration. A missing catalog produces a short diagnostic on standard error and no suggestion.
 
-Task-start hooks are not recommended for agent seats yet. Operational message
-envelopes can produce false hints, and short work requests can be missed.
+Enable task-start hooks only when the host skips pure notices and passes work
+requests. For example, skip "Blocker resolved; check your queue." and pass
+"Design a database migration and verify rollback." The host decides which is
+work; a notice that reaches Capalith can still produce a false hint. Short work
+requests can also be missed.
 
 Free task-start hints use the same `answer.good_from` rule as ordinary answers.
 The default BGE model now enables that rule, requiring useful declared evidence

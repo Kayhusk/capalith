@@ -120,8 +120,8 @@ default, as is combined `refuse_unsupported`.
 The status comes from `judge` in `capalith/answer.py`. It checks an empty result, then an exact name, then the AI signals, then the free search's rules. `exact` means the name equals the query, not a relevance guarantee. An AI abstention stays `no_match`. An accepted AI result reads `close`, `good` or `possible` from the two settings above. Missing probabilities read `possible`. The local `answer.refuse_below` gate never overrules an accepted AI result.
 
 Upgrade all readers of a shared settings file before overriding the new refusal
-keys; earlier versions reject unknown keys. Turning off `refuse_unsupported` does
-not disable an explicitly configured `refuse_below` floor.
+keys; earlier versions reject unknown keys. `refuse_unsupported` does not affect
+an explicitly configured `refuse_below` floor.
 
 Local model scores can differ slightly between processes: two observed scores for the same case were 0.753201048 and 0.753221436. A configured local threshold between them can change a status or whether suggest prints. Rounding or adding a hidden margin would move that boundary, not make every threshold stable, so Capalith preserves the configured rule and raw ranking evidence. Free confidence is now enabled for BGE, so scores near its threshold can change status or hint emission across processes. Exact-name status ignores it, and an unchanged accepted cached AI view uses its AI probabilities rather than the local score. Refusal and close/good thresholds have boundary sensitivity; cross-process local decisions at those boundaries are not promised identical.
 
@@ -165,6 +165,12 @@ a general detector of task intent: messages outside these patterns still use
 ordinary confidence judgment. A skipped notice emits no hint, catalog diagnostic,
 search usage event or generated-suggestion receipt. Upgrade shared readers before
 adding `operational_patterns`; older versions reject the key.
+
+Enable arrival hooks only when the host filters pure notices before calling
+Capalith. Skip "Blocker resolved; check your queue." and pass "Design a database
+migration and verify rollback." A wrap-up or coordination notice can itself
+match a workflow skill: body extraction removes routing evidence but does not
+decide whether the body is a new task. The host owns that decision.
 
 The optional usage log records completed suggestion searches as tool `suggest`. That means a search completed; it does not attest that a host showed a suggestion, that an agent opened a skill or that a review found it useful. A killed worker can leave no search record.
 
