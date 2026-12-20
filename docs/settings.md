@@ -67,11 +67,32 @@ What we measured, in plain words. One machine, Linux, real MCP servers, the sett
 
 `semantic.profile` selects a packaged model: `bge-small-en-v1.5` (the default, the model in the packaged defaults) or `arctic-embed-s` (`snowflake/snowflake-arctic-embed-s`, Apache-2.0, 130 MB, 384 dimensions, pinned by revision and file hashes in `capalith/model-profiles.json`). A profile replaces the model identity and the semantic gate (`search.minimum_similarity`, which is 0 for `arctic-embed-s`: the 0.66 gate belongs to bge-small); your own `semantic.model` and `search` keys still win. Run `capalith-model provision` after choosing it; files are checked against the pinned hashes like the default model's. Changing the model changes the index fingerprint: searches report `semantic: stale` and fall back to words until `index_skills` re-embeds the catalog.
 
-**Make the search say "no skill fits".** By default the free search only says what it knows: it reports `possible` when a word of your task is in a skill's name or description, `weak` when less than that matches, and `no_match` only when nothing matched at all (with AI ranking on, `no_match` also comes when the AI says none of the skills it was shown fits). It does not say that no skill fits a task, because that needs a threshold on the meaning score, and the threshold depends on the model. To turn refusal on, use the optional model `arctic-embed-s` (set `profile = "arctic-embed-s"` under `[semantic]`, then run `capalith-model provision`; about 130 MB) and set `refuse_below = 0.768` under `[answer]`.
+**Free refusal uses meaning and declared evidence together.** With
+`answer.refuse_unsupported` enabled, a query with enough useful terms and an
+observed `semantic.status = no_match` with a best similarity value says `no_match`
+when the nearest skill has fewer
+than `answer.refusal_min_terms` useful query terms in its name or description.
+The query itself must contain at least that many useful terms; short keyword
+lookups remain uncertain lexical results. Strong declared evidence keeps a below-gate lexical match available. Unavailable
+or stale semantic results cannot establish this refusal. The semantic gate is
+the selected model profile's `search.minimum_similarity`; this adds no second
+hidden cosine threshold. Set `refuse_unsupported = false` for the earlier policy.
+This is a relevance heuristic, not proof that the catalog contains no suitable
+skill, and it does not change retrieval order or raw nearest-match evidence.
+
+**An explicit model-only floor remains available.** For example, select
+`arctic-embed-s` under `[semantic]`, provision it, and set `refuse_below = 0.768`
+under `[answer]`. That owner-selected absolute floor still applies even with
+strong lexical evidence. Exact names and accepted AI results retain precedence.
 
 What we measured, in plain words, as totals. On our test tasks (87 tasks we wrote for one 174-skill catalog; development data, not a promise for your skills) this setting refused 21 of the 31 tasks that have no skill and wrongly refused 2 of the 56 tasks that do. It refused 13 of 15 far-off tasks (tasks nowhere near any skill) but only 4 of 12 near misses (tasks that sound close to a skill but have none). On a small separate set of tasks we had not looked at while tuning it, the same rule refused 3 of 7 tasks with no skill and wrongly refused 2 of 28 others. That set is small; read it as a check, not a measurement. So expect a clear "no" for far-off tasks and often a `possible` or `weak` answer for near misses.
 
-The number 0.768 belongs to this model and to that catalog's skill text. With your own skills, try your own tasks before you rely on it. We do not recommend refusing with the default model (`bge-small-en-v1.5`): on our test tasks it refused 12 of 31, and only 1 of 12 near misses. Refusal is off by default.
+The number 0.768 belongs to that model and catalog. Those historical measurements
+evaluate the model-only floor, not the newer combined evidence rule. The earlier
+bge-small model-only rule refused 12 of 31 no-skill tasks and 1 of 12 near misses;
+that does not calibrate the current rule either. Test the selected model and
+catalog on your own tasks. The absolute `refuse_below` floor remains off by
+default; combined `refuse_unsupported` is enabled by default.
 
 ## The agent's answer
 
@@ -90,14 +111,19 @@ The number 0.768 belongs to this model and to that catalog's skill text. With yo
 | `answer` | `ai_close_margin` | From 0 to 1, default `0.1`. AI results read `close` when the first two returned skills' broad-comparison probabilities differ by at most this. This check precedes `ai_good_from`. It is independent of the free search's semantic `close_margin`. |
 | `answer` | `redirects`, `max_redirects` | A skill whose description says "for X use Y" lists Y after the page when X shares a word with the task; at most `max_redirects` such skills. |
 | `answer` | `refuse_below` | A number from 0 to 1, default `0.0` (off). When above 0, a free search whose best meaning score over all searched skills is below it says `no_match`, with the nearest skills named as near misses. The value belongs to the embedding model: see `semantic.profile`. An exact name match is never refused. |
+| `answer` | `refuse_unsupported`, `refusal_min_terms` | Combined refusal, enabled by default, and a positive useful-term threshold (see [packaged defaults](../capalith/settings-defaults.json)). A sufficiently detailed query (at least that many useful terms) with an observed semantic miss and fewer than that many distinct useful terms in the nearest name/description says `no_match`. Token-shape, hidden-word and scoped-frequency rules qualify terms. Short keyword queries and strong declared evidence preserve lexical results below the gate. No observed semantic miss means this rule does not refuse. |
 | `answer` | `good_from` | A number from 0 to 1, default `0.0` (off). When above 0, a first result with enough useful name/description terms (`good_min_terms`) and a meaning score at or above this reads `good`. The value belongs to the embedding model and catalog: see `semantic.profile`. Earlier measurements that used any one shared word do not calibrate this stricter rule. |
 | `answer.messages` | `exact`, `good`, `possible`, `close`, `weak`, `no_match`, `no_match_nearest` | The sentence after each status. Only `{name}`, `{nearest}`, `{signal}` (the reason the rule gave), `{sent}` and `{total}` may appear in them. `no_match_nearest` replaces `no_match` when AI ranking was shown only the nearest skills (`ranking.roster.sent` is below `total`): "None of the {sent} nearest skills fits this task. Carry on without one." |
 
 The status comes from `judge` in `capalith/answer.py`. It checks an empty result, then an exact name, then the AI signals, then the free search's rules. `exact` means the name equals the query, not a relevance guarantee. An AI abstention stays `no_match`. An accepted AI result reads `close`, `good` or `possible` from the two settings above. Missing probabilities read `possible`. The local `answer.refuse_below` gate never overrules an accepted AI result.
 
+Upgrade all readers of a shared settings file before overriding the new refusal
+keys; earlier versions reject unknown keys. Turning off `refuse_unsupported` does
+not disable an explicitly configured `refuse_below` floor.
+
 Local model scores can differ slightly between processes: two observed scores for the same case were 0.753201048 and 0.753221436. A configured local threshold between them can change a status or whether suggest prints. Rounding or adding a hidden margin would move that boundary, not make every threshold stable, so Capalith preserves the configured rule and raw ranking evidence. By default `answer.good_from` is disabled: this score variation alone cannot turn a free `possible` into a `good` hint. Exact-name status ignores it, and an unchanged accepted cached AI view uses its AI probabilities rather than the local score. Optional local refusal and close/good thresholds still have boundary sensitivity; cross-process local decisions at those boundaries are not promised identical.
 
-On the free path, `good` requires `answer.good_from`, a meaning score at or above it, and `answer.good_min_terms` useful query terms in the name or description. Token shape, `answer.hide_words` and scoped description frequency qualify those terms equally for both fields. With some useful evidence but insufficient count or meaning confidence, the answer reads `possible`. Without that evidence, a meaning or body-only match reads `weak`, or `close` if the first two semantic scores are within `close_margin`. Raw retrieval counts and ranking order are unchanged. `no_match` means nothing matched, or the best meaning score is below an enabled `answer.refuse_below`. These lexical rules do not overrule exact names or accepted AI judgments, and are not a detector of task intent.
+On the free path, `good` requires `answer.good_from`, a meaning score at or above it, and `answer.good_min_terms` useful query terms in the name or description. Token shape, `answer.hide_words` and scoped description frequency qualify those terms equally for both fields. After refusal checks, some useful evidence but insufficient count or meaning confidence reads `possible`. Without that evidence, a meaning or body-only match reads `weak`, or `close` if the first two semantic scores are within `close_margin`. Raw retrieval counts and ranking order are unchanged by answer judgment. `no_match` means nothing matched, the best meaning score is below an enabled `answer.refuse_below`, or an observed semantic miss lacks the declared evidence required by `refuse_unsupported`. These rules do not overrule exact names or accepted AI judgments, and are not a detector of task intent.
 
 All four new evidence settings are user-owned configuration. Upgrade every reader of a shared settings file before overriding them; earlier versions reject unknown keys. With no overrides the packaged defaults apply, and `good_from` remains off by default.
 

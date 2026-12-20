@@ -52,14 +52,15 @@ def _evidence_words(result: dict[str, Any], config: dict[str, Any]) -> set[str]:
 def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
     """(status, signal). Replace this function to change what each status means.
 
-    Order: an empty result, an exact name, an accepted AI result, then the local `answer.refuse_below` gate.
+    Order: empty, exact name, accepted AI, explicit refusal floor, then unsupported free evidence.
     `good` requires sufficiently strong AI probabilities, or the user set
     `answer.good_from`, its meaning threshold is met, and enough useful query
     terms occur in the name or description. One useful term is only `possible`: on the
     development sets today's "good" was on a wrong first result or a no-answer task as often as on a
     right one. `weak` is for a first result with no such word (only its meaning, or only its instructions
     text, relates); `close` is that case with a near tie; `no_match` is an empty result or a best meaning
-    score below `answer.refuse_below`.
+    score below `answer.refuse_below`, or an observed semantic miss without
+    sufficient useful name/description evidence under `answer.refuse_unsupported`.
     """
     candidates = result["candidates"]
     if not candidates:
@@ -96,6 +97,14 @@ def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
     name_words = set(_words(str(top["name"]))) if score.get("name") else set()
     description_words = set(_words(str(top.get("description", "")))) if score.get("description") else set()
     matched = words & (name_words | description_words)
+    if (config["refuse_unsupported"] and best is not None
+            and result.get("semantic", {}).get("status") == "no_match"
+            and len(words) >= config["refusal_min_terms"]
+            and len(matched) < config["refusal_min_terms"]):
+        return "no_match", (
+            f"semantic search found no candidate above its gate and only {len(matched)} useful "
+            f"name or description terms support the nearest result; answer.refusal_min_terms is {config['refusal_min_terms']}"
+        )
     if matched:
         if (config["good_from"] and similarity is not None and similarity >= config["good_from"]
                 and len(matched) >= config["good_min_terms"]):

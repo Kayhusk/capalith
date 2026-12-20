@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Free answers now refuse an observed semantic miss when a sufficiently detailed query lacks enough useful name/description evidence in the nearest skill. Short keyword searches and strong declared evidence preserve lexical matches below the semantic gate; unavailable/stale models do not establish this refusal. The combined rule and useful-term threshold are configurable, with an opt-out; exact names, accepted AI results and an explicit owner-selected absolute floor keep their precedence. Hint confirmation remains unchanged.
 - Free lexical ranking now orders declared name/description matches before incidental instruction/reference matches, using a scoped temporary SQLite FTS5 index without changing the catalog. Exact names, body-only lookup, source precedence and pagination remain available. `search.metadata_first = false` restores the previous order; metadata field weights are configurable. Quality and cross-platform performance remain subject to evaluation.
 - Automatic-mode `config_show` now includes `catalog.present_artifacts: 0` in its preview during first preparation, matching the count already shown before preparation and in ready snapshots.
 - A suggestion worker reply with invalid UTF-8 now reports `suggestion_invalid_response` instead of `suggestion_invalid_input`; unreadable task input keeps the input diagnostic.
