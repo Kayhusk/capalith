@@ -2,6 +2,7 @@
   "arctic-embed-s": {
     "description": "Snowflake Arctic Embed S: 384 dimensions, Apache-2.0, 130 MB. Its best-cosine range suits answer.refuse_below; the 0.66 gate belongs to bge-small and is off here.",
     "minimum_similarity": 0.0,
+    "good_from": 0.0,
     "model": {
       "id": "snowflake/snowflake-arctic-embed-s",
       "artifact": "snowflake/snowflake-arctic-embed-s",

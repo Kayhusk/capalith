@@ -1,0 +1,139 @@
+"""Observable hint behavior for work and explicitly routed notices."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from capalith.intake import scan_local_source
+from capalith.settings import load_settings
+from capalith.store import Store
+from capalith.suggest import _suggest
+from tests.helpers import isolated_environment
+from tests.test_catalog import make_catalog_skill
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+VECTOR = struct.pack('<384f', 1.0, *([0.0] * 383))
+QUERY = struct.pack('<384f', .8, .6, *([0.0] * 382))
+
+
+class TaskStartHintTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.database = self.root / 'catalog.sqlite3'
+        self.config = self.root / 'settings.toml'
+        self.configure('')
+        self.environment = isolated_environment({
+            'PATH': os.environ['PATH'], 'HOME': str(self.root),
+            'XDG_CONFIG_HOME': str(self.root / 'config'),
+            'XDG_DATA_HOME': str(self.root / 'data'),
+            'XDG_CACHE_HOME': str(self.root / 'cache'),
+            'CAPALITH_CONFIG': str(self.config),
+        })
+
+    def configure(self, text):
+        self.config.write_text(text)
+        self.config.chmod(0o600)
+
+    def command(self, query):
+        return subprocess.run(
+            [sys.executable, '-m', 'capalith', 'suggest', '--db', str(self.database)],
+            input=query, text=True, capture_output=True, cwd=PROJECT_ROOT,
+            env=self.environment, timeout=8,
+        )
+
+    def envelope(self, body):
+        return 'From: builder@example\nTo: reviewer@example\nSent: synthetic\n---\n' + body
+
+    def test_explicit_notices_are_silent_without_accessing_a_catalog(self):
+        for body in ('Queue handoff: read the assigned row.',
+                     'Watchdog reminder: record a progress update.',
+                     'Continuity check (information only): no new assignment.',
+                     'FYI: no action needed.'):
+            for query in (body, self.envelope(body)):
+                with self.subTest(query=query):
+                    result = self.command(query)
+                    self.assertEqual((0, '', ''), (result.returncode, result.stdout, result.stderr))
+                    self.assertFalse(self.database.exists())
+
+    def test_real_work_and_quoted_notice_examples_still_reach_search(self):
+        for query in (
+            self.envelope('Implement a queue inspector for the incident response team.'),
+            'Write a parser for this example:\nQueue handoff: a sample notice.',
+            'Build an envelope parser.\n' + self.envelope('Queue handoff: sample.'),
+            'FYI: no action needed. Please implement the database migration.',
+            'Urgent (marked by reviewer):\n' + self.envelope('Implement schema migrations.'),
+        ):
+            with self.subTest(query=query):
+                result = self.command(query)
+                self.assertEqual('', result.stdout)
+                self.assertIn('suggestion_catalog_unavailable:', result.stderr)
+
+    def test_a_notice_inside_a_work_envelope_does_not_override_the_outer_task(self):
+        query = self.envelope('Write a parser for these notices:\n' + self.envelope('Queue handoff: sample.'))
+        self.assertIn('suggestion_catalog_unavailable:', self.command(query).stderr)
+
+    def test_owner_can_disable_notice_patterns(self):
+        self.configure('[suggestion]\noperational_patterns = []\n')
+        result = self.command('Queue handoff: inspect the row.')
+        self.assertIn('suggestion_catalog_unavailable:', result.stderr)
+
+    def test_bad_notice_pattern_is_a_redacted_settings_diagnostic(self):
+        self.configure('[suggestion]\noperational_patterns = ["(?P<private-fixture"]\n')
+        result = self.command('a work task')
+        self.assertEqual('', result.stdout)
+        self.assertIn('suggestion.operational_patterns', result.stderr)
+        self.assertNotIn('private-fixture', result.stderr)
+
+    def test_excessively_nested_pattern_is_also_a_handled_settings_error(self):
+        self.configure('[suggestion]\noperational_patterns = ["' + '(' * 1000 + '"]\n')
+        result = self.command('a work task')
+        self.assertEqual((0, ''), (result.returncode, result.stdout))
+        self.assertIn('settings_error: invalid suggestion.operational_patterns', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+
+    def test_slow_owner_pattern_remains_inside_the_worker_deadline(self):
+        self.configure('[suggestion]\noperational_patterns = ["(a+)+$"]\ntimeout_seconds = 0.3\n')
+        started = time.monotonic()
+        result = self.command('a' * 40 + '!')
+        self.assertEqual((0, ''), (result.returncode, result.stdout))
+        self.assertIn('suggestion_timeout:', result.stderr)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_default_confidence_emits_a_real_free_hint_and_owner_settings_still_win(self):
+        make_catalog_skill(self.root / 'skills', 'schema-helper',
+                           description='Design database schema migrations safely.')
+        with patch.dict(os.environ, self.environment, clear=True), patch(
+            'capalith.semantic.embed_documents', side_effect=lambda texts: tuple(VECTOR for _ in texts)
+        ), patch('capalith.store._semantic_query_vector', return_value=QUERY):
+            store = Store(self.database)
+            store.initialize()
+            scan_local_source(store, store.add_local_source(self.root / 'skills').id)
+            before = self.database.read_bytes()
+            output = _suggest(self.database, 'Design database schema migrations for deployment', time.monotonic() + 5, None)
+            self.assertIn('good:', output['text'])
+            self.assertIn('schema-helper', output['text'])
+            self.assertIsNone(output['receipt'])
+            self.assertEqual(before, self.database.read_bytes())
+            for threshold in (0.0, 0.9):
+                self.configure(f'[answer]\ngood_from = {threshold}\n')
+                self.assertEqual('', _suggest(self.database, 'Design database schema migrations for deployment', time.monotonic() + 5, None)['text'])
+
+    def test_other_model_profile_does_not_inherit_bge_confidence_and_owner_can_calibrate_it(self):
+        self.configure('[semantic]\nprofile = "arctic-embed-s"\n')
+        with patch.dict(os.environ, self.environment, clear=True):
+            self.assertEqual(0.0, load_settings()['answer']['good_from'])
+            self.configure('[semantic]\nprofile = "arctic-embed-s"\n[answer]\ngood_from = 0.85\n')
+            self.assertEqual(0.85, load_settings()['answer']['good_from'])
+
+
+if __name__ == '__main__':
+    unittest.main()

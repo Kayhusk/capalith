@@ -58,6 +58,14 @@ Free `good` needs the configured meaning-score threshold and enough useful terms
 
 Prepare the catalog through an ordinary search first; `config_show` reports its path. This command opens that snapshot read-only: it never scans, upgrades a catalog, downloads a model or changes host configuration. A missing catalog produces a short diagnostic on standard error and no suggestion.
 
+Free task-start hints use the same `answer.good_from` rule as ordinary answers.
+The default BGE model now enables that rule, requiring useful declared evidence
+as well as semantic confidence. Set `answer.good_from = 0` to keep free matches
+uncertain and silence their hints. Explicit routing notices and standalone
+no-action messages are skipped before catalog access; the owner can configure
+`suggestion.operational_patterns`. A real request inside a message envelope
+still searches. These are narrow notice patterns, not a general task classifier.
+
 With `--hook`, standard input is a JSON object with `hook_event_name: "UserPromptSubmit"` and a string `prompt`; other fields are ignored. Without it, input is plain task text. Nonempty standard output is plain context for the agent, not an instruction to activate a skill or block a prompt. Invalid or empty input is silent. Handled configuration, argument and worker failures exit zero with diagnostics on standard error, so they cannot return the hosts' prompt-blocking exit code. A process killed by its host or operating system can still exit abnormally.
 
 Suggestions make **no new paid requests by default**. They reuse a valid existing AI view or use free search; an unfamiliar task can therefore stay silent. Enabling ordinary AI search alone does not opt task-arrival suggestions into spending. The owner can separately set `suggestion.allow_paid = true` in trusted user settings after choosing a transport and its budget controls. An uncached AI search can then make the existing two provider requests, with no automatic retry. Queries and skill text follow the [existing AI data and cache contract](docs/ranking.md).
@@ -172,7 +180,7 @@ The first skill is the one that fits; the other two are listed only because a se
 The status word says how far to trust the answer. A storage warning may precede it; address that warning even when free results remain usable. A result marked `possible` or `weak` is a candidate to check, not a promise:
 
 - `exact`: the skill's name is what you asked for.
-- `good`: AI ranking strongly favors the first skill and its verification strongly favors some skill fitting, with no near tie; or you set the free search's `answer.good_from` (off by default). This reports the model's signal, not a guarantee that the skill fits. See [settings](docs/settings.md).
+- `good`: AI ranking strongly favors the first skill and its verification strongly favors some skill fitting, with no near tie; or free search meets `answer.good_from` with enough useful name/description evidence. That free rule is enabled for the default BGE model; the Arctic profile leaves it off until the owner calibrates it. This reports the model's signal, not a guarantee that the skill fits. See [settings](docs/settings.md).
 - `possible`: AI ranking is uncertain about its first choice or whether any skill fits, or its probabilities are unavailable. On the free path, useful words of your task support the skill's name or description after the refusal checks, and nothing confirms it. Hidden words and scoped description frequency qualify evidence in both fields; see [settings](docs/settings.md). Read the summary, then use the skill if it fits.
 - `weak`: no word of yours, other than common ones, is in the name or description; only the meaning, or only the skill's body, relates, and the line says which. Read the summary, and carry on without a skill if it does not fit.
 - `close`: the first two AI probabilities are nearly tied; on the free path, the first two results score nearly the same by meaning and no word of yours is in the first one's name or description. It does not say that either fits: read both summaries and pick one, or carry on without a skill.

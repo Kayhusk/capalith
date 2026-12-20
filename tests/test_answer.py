@@ -59,10 +59,12 @@ class FakeStore:
 
 
 class JudgeTests(unittest.TestCase):
-    def test_local_score_jitter_is_quiet_by_default_and_a_custom_boundary_can_flip(self):
+    def test_local_score_jitter_away_from_default_gate_is_stable_but_a_custom_boundary_can_flip(self):
         scores = (0.753201048, 0.753221436)
         records = [result([candidate("task-helper", name_hits=2, similarity=score)], query="task helper work") for score in scores]
-        self.assertEqual(["possible", "possible"], [answer.judge(r, CONFIG)[0] for r in records])
+        self.assertEqual(["good", "good"], [answer.judge(r, CONFIG)[0] for r in records])
+        disabled = {**CONFIG, "good_from": 0.0}
+        self.assertEqual(["possible", "possible"], [answer.judge(r, disabled)[0] for r in records])
         custom = {**CONFIG, "good_from": 0.75321}
         self.assertEqual(["possible", "good"], [answer.judge(r, custom)[0] for r in records])
         for record in records:

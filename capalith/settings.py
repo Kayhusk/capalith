@@ -74,7 +74,7 @@ def profiles() -> dict[str, Any]:
 
 
 def _apply_profile(config: dict[str, Any], supplied: dict[str, Any]) -> None:
-    """A chosen profile replaces the model identity and its gate before the user's own keys apply."""
+    """A chosen profile replaces model identity and calibrated gates before user keys apply."""
     semantic = supplied.get("semantic")
     name = semantic.get("profile") if isinstance(semantic, dict) else None
     if name is None or name == config["semantic"]["profile"]:
@@ -87,6 +87,7 @@ def _apply_profile(config: dict[str, Any], supplied: dict[str, Any]) -> None:
         model[key] = entry["model"][key]
     model["files"] = dict(entry["model"]["files"])
     config["search"]["minimum_similarity"] = entry["minimum_similarity"]
+    config["answer"]["good_from"] = entry["good_from"]
     config["semantic"]["download_bytes"] = entry["download_bytes"]
 
 
@@ -301,6 +302,13 @@ def _validate(config: dict) -> None:
     if storage["data_dir"]:
         checked_folder(storage["data_dir"], "storage.data_dir")
     suggestion = config["suggestion"]
+    if not all(type(pattern) is str and pattern for pattern in suggestion["operational_patterns"]):
+        raise SettingsError("settings_error: invalid suggestion.operational_patterns")
+    try:
+        for pattern in suggestion["operational_patterns"]:
+            re.compile(pattern)
+    except (re.error, OverflowError, RecursionError):
+        raise SettingsError("settings_error: invalid suggestion.operational_patterns") from None
     for key in ("timeout_seconds", "max_input_bytes", "max_output_bytes"):
         if suggestion[key] <= 0:
             raise SettingsError(f"settings_error: suggestion.{key} must be positive")

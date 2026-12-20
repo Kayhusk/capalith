@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sqlite3
 import sys
@@ -34,9 +35,28 @@ class SuggestionFailure(Exception):
     """A fixed diagnostic code, never a worker exception's text."""
 
 
+def _notice_body(query: str) -> str:
+    """Classify only a complete outer routing envelope; search keeps the original task."""
+    lines = query.strip().splitlines()
+    if lines and re.fullmatch(r"Urgent \(marked by [^\n]+\):", lines[0]):
+        lines = lines[1:]
+    header, separator, body = '\n'.join(lines).partition('\n---\n')
+    fields = header.splitlines()
+    if separator and len(fields) == 3 and all(
+        line.startswith(field + ': ') for line, field in zip(fields, ('From', 'To', 'Sent'))
+    ):
+        return body.lstrip()
+    return query.strip()
+
+
 def _suggest(database: Path, query: str, deadline: float, task_id: str | None) -> dict[str, Any]:
     with settings_snapshot():
         config = load_settings()
+        # The outer process bounds pattern matching as well as search. A routed
+        # notice needs no catalog/model access and produces no search receipt.
+        body = _notice_body(query)
+        if any(re.match(pattern, body) for pattern in config["suggestion"]["operational_patterns"]):
+            return {"text": "", "unrecorded_observations": 0, "receipt": None}
         limit = min(config["answer"]["default_limit"], config["search"]["default_limit"])
         started = time.perf_counter()
         store = Store(database, read_only=True)

@@ -53,7 +53,7 @@ def judge(result: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
     """(status, signal). Replace this function to change what each status means.
 
     Order: empty, exact name, accepted AI, explicit refusal floor, then unsupported free evidence.
-    `good` requires sufficiently strong AI probabilities, or the user set
+    `good` requires sufficiently strong AI probabilities, or enabled
     `answer.good_from`, its meaning threshold is met, and enough useful query
     terms occur in the name or description. One useful term is only `possible`: on the
     development sets today's "good" was on a wrong first result or a no-answer task as often as on a
