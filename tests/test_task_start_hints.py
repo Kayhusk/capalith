@@ -80,12 +80,19 @@ class TaskStartHintTests(unittest.TestCase):
     def test_closed_review_without_action_is_quiet_but_a_following_task_is_not(self):
         body = ('Review item has been accepted and closed. '
                 'No edits or further checks are required. Keep the queue order.')
+        owned = ("Lead: the group's review row is accepted and closed. "
+                 'The design notes are filed, so no edits, extra checks, or documentation updates are needed. '
+                 'Keep the existing queue order.')
+        described = ('Review item has been accepted and closed. The design notes are filed. '
+                     'No edits or further checks are required.')
         footer = '\n---\nReply: reply through the assigned row.'
-        for query in (body, self.envelope(body) + footer):
+        for query in (body, self.envelope(body) + footer, self.envelope(owned) + footer,
+                      self.envelope(described) + footer):
             with self.subTest(query=query):
                 value = self.command(query)
                 self.assertEqual((0, '', ''), (value.returncode, value.stdout, value.stderr))
         for query in (self.envelope(body + ' Please implement the next migration.') + footer,
+                      self.envelope(owned + ' Design the next schema.') + footer,
                       self.envelope('Write a review-row parser. Example: ' + body) + footer):
             with self.subTest(query=query):
                 self.assertIn('suggestion_catalog_unavailable:', self.command(query).stderr)

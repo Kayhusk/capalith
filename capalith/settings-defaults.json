@@ -225,7 +225,7 @@
       "(?i)^(?:queue handoff|watchdog reminder)\\s*:",
       "(?i)^(?:lead:\\s*)?continuity check\\s*\\(\\s*information only\\s*\\)",
       "(?i)^(?:fyi\\s*[:,-]?\\s*)?(?:no (?:action|edits?) (?:is |are )?(?:needed|required)|nothing (?:is )?(?:needed|required))[.!]?\\s*$",
-      "(?is)^(?:lead:\\s*)?(?:the\\s+)?review(?:\\s+(?:row|item|status))?\\b(?!.*\\b(?:implement|build|fix|write|create|deploy|investigate|debug|design)\\b)(?=.*\\b(?:accepted|closed)\\b)(?=.*\\bno\\s+(?:edits?|changes?|action)\\b[^.!?\\n]*\\b(?:needed|required)\\b)"
+      "(?is)^(?:lead:\\s*)?(?:the\\s+)?(?:\\w+['’]s\\s+)?review\\s+(?:row|item|status)\\b(?!.*(?:^|[.!?;\\n])\\s*(?:(?:please|now|then|next)\\s+)?(?:implement|build|fix|write|create|deploy|investigate|debug|design)\\b)(?=.*\\b(?:accepted|closed)\\b)(?=.*\\bno\\s+(?:edits?|changes?|action)\\b[^.!?\\n]*\\b(?:needed|required)\\b)"
     ],
     "timeout_seconds": 2.0,
     "max_input_bytes": 65536,

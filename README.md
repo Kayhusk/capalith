@@ -66,7 +66,8 @@ no-action messages are skipped before catalog access; the owner can configure
 `suggestion.operational_patterns`. A real request inside a message envelope
 still searches. These are narrow notice patterns, not a general task classifier.
 Closed-review notices must explicitly say no action or edits are needed; a
-following implementation request keeps the search path. Equal fused scores
+following action sentence keeps the search path. Possessive review-row names
+and mentions of already filed design notes still count as notices. Equal fused scores
 within a source priority use metadata lexical order before alphabetical order
 when `search.metadata_ties` and `search.metadata_first` are enabled.
 

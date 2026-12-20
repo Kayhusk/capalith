@@ -161,6 +161,10 @@ ordinary confidence judgment. A skipped notice emits no hint, catalog diagnostic
 search usage event or generated-suggestion receipt. Upgrade shared readers before
 adding `operational_patterns`; older versions reject the key.
 
+The review notice pattern accepts possessive owners and comma-separated no-edit
+lists. An implementation verb in a following action sentence keeps search
+available; merely mentioning filed design notes does not count as a new task.
+
 The optional usage log records completed suggestion searches as tool `suggest`. That means a search completed; it does not attest that a host showed a suggestion, that an agent opened a skill or that a review found it useful. A killed worker can leave no search record.
 
 Suggestion diagnostics name their fixed stage without echoing arbitrary exception values: `suggestion_catalog_unavailable`, `suggestion_timeout`, `suggestion_output_limit`, `suggestion_invalid_task`, `suggestion_invalid_input`, `suggestion_invalid_response`, `suggestion_settings_error`, `suggestion_worker_failed` or `suggestion_worker_unavailable`. Known directory-trust refusals additionally expose the escaped owner-selected folder and safe repair advice, even when no hint is shown. Parent-side trusted settings errors keep their existing settings diagnostic. Every handled failure still exits zero with no partial hint. If a generated outcome observation cannot be saved, `suggestion_observation_unrecorded: 1` reports the per-invocation count on stderr while preserving the hint. It is not a persistent drop total or weekly adoption evidence.
