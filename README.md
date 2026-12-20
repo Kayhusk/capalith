@@ -65,6 +65,10 @@ uncertain and silence their hints. Explicit routing notices and standalone
 no-action messages are skipped before catalog access; the owner can configure
 `suggestion.operational_patterns`. A real request inside a message envelope
 still searches. These are narrow notice patterns, not a general task classifier.
+Closed-review notices must explicitly say no action or edits are needed; a
+following implementation request keeps the search path. Equal fused scores
+within a source priority use metadata lexical order before alphabetical order
+when `search.metadata_ties` and `search.metadata_first` are enabled.
 
 With `--hook`, standard input is a JSON object with `hook_event_name: "UserPromptSubmit"` and a string `prompt`; other fields are ignored. Without it, input is plain task text. Nonempty standard output is plain context for the agent, not an instruction to activate a skill or block a prompt. Invalid or empty input is silent. Handled configuration, argument and worker failures exit zero with diagnostics on standard error, so they cannot return the hosts' prompt-blocking exit code. A process killed by its host or operating system can still exit abnormally.
 

@@ -2704,9 +2704,13 @@ class Store:
                     scores[slot[shared] - 1] = lexical_score[slot[shared] - 1] + semantic_term[shared]      # lexical term first, as the sum was
                     union_entries = numpy.concatenate((entry_of_lexical, semantic_entry[~shared]))
                     union_scores = numpy.concatenate((scores, semantic_term[~shared]))
+                    tie_ranks = numpy.zeros(len(union_entries), dtype=numpy.int64)
+                    if search_settings["metadata_first"] and search_settings["metadata_ties"]:
+                        slots = lexical_slot[union_entries]
+                        tie_ranks = numpy.where(slots > 0, slots, len(entry_keys.names) + 1)
                     union_order = numpy.lexsort((
                         entry_keys.artifact_rank[union_entries], entry_keys.name_rank[union_entries],
-                        entry_keys.priority[union_entries], -union_scores, exact_flags[union_entries],
+                        tie_ranks, entry_keys.priority[union_entries], -union_scores, exact_flags[union_entries],
                     ))
                     # The first row of each name wins; only as many rows as the page and the roster can read are built.
                     _, first_of_name = numpy.unique(entry_keys.name_rank[union_entries[union_order]], return_index=True)

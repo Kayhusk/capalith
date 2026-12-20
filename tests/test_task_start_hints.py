@@ -77,6 +77,19 @@ class TaskStartHintTests(unittest.TestCase):
                 self.assertEqual('', result.stdout)
                 self.assertIn('suggestion_catalog_unavailable:', result.stderr)
 
+    def test_closed_review_without_action_is_quiet_but_a_following_task_is_not(self):
+        body = ('Review item has been accepted and closed. '
+                'No edits or further checks are required. Keep the queue order.')
+        footer = '\n---\nReply: reply through the assigned row.'
+        for query in (body, self.envelope(body) + footer):
+            with self.subTest(query=query):
+                value = self.command(query)
+                self.assertEqual((0, '', ''), (value.returncode, value.stdout, value.stderr))
+        for query in (self.envelope(body + ' Please implement the next migration.') + footer,
+                      self.envelope('Write a review-row parser. Example: ' + body) + footer):
+            with self.subTest(query=query):
+                self.assertIn('suggestion_catalog_unavailable:', self.command(query).stderr)
+
     def test_a_notice_inside_a_work_envelope_does_not_override_the_outer_task(self):
         query = self.envelope('Write a parser for these notices:\n' + self.envelope('Queue handoff: sample.'))
         self.assertIn('suggestion_catalog_unavailable:', self.command(query).stderr)
