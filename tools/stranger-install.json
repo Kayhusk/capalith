@@ -1,0 +1,9 @@
+{
+  "uv": "0.14.0",
+  "claude_code": "2.1.357",
+  "codex": "0.180.0",
+  "command_timeout_seconds": 600,
+  "protocol_timeout_seconds": 120,
+  "expected_skill": "violin-tuning",
+  "expected_retrieval": "sqlite_fts5_bm25_local_semantic_rrf"
+}

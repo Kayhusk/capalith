@@ -44,7 +44,9 @@ Version 0.2.4 supports these native platforms with SQLite FTS5. Git is needed on
 | macOS arm64, Apple silicon | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 | Windows x86_64, native | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 
-The [CI matrix](https://github.com/Kayhusk/capalith/actions/workflows/ci.yml) runs the checks above on every push and pull request. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. CI does not establish a person completing installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
+The [CI matrix](https://github.com/Kayhusk/capalith/actions/workflows/ci.yml) runs the checks above on every push and pull request. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. These checks do not establish a person completing installation, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
+
+The `README install and MCP` jobs additionally run the marked commands below outside the checkout, in clean homes on Linux, macOS and Windows with Python 3.11. One pass installs the public README wheel literally; another changes only its wheel operand to the candidate built by CI. Each provisions and verifies the model, checks Claude Code's real stdio connection and Codex's registration, then searches three example skills through the installed server's MCP protocol. These checks need no account or API key. They do not prove a model choosing a tool, a desktop application's PATH, macOS Gatekeeper, Windows SmartScreen, or a person completing installation.
 
 Version 0.2.4 includes the native platform support above. Install its wheel from the [GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.4); PyPI publication is pending, so installing by package name is not available yet. The earlier [0.2.2 pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2) predates the native Windows port; its README describes that version. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
 
@@ -116,6 +118,7 @@ The earlier Linux installation measurement used about 300 MB of disk, plus about
 1. Install [uv using its instructions for your operating system](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal if the installer asks you to update your PATH.
 2. Install the 0.2.4 GitHub pre-release wheel:
 
+   <!-- stranger-install:install -->
    ```bash
    uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.4/capalith-0.2.4-py3-none-any.whl
    ```
@@ -125,6 +128,7 @@ The earlier Linux installation measurement used about 300 MB of disk, plus about
 3. If uv warns that its tool folder is not on your PATH, run `uv tool update-shell` and open a new terminal ([uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/)). If a command below says "command not found", this is why.
 4. Download the search model once, then check it. `capalith-model provision` says what it will download before it starts (about 67 MB from Hugging Face) and where the files go (`$XDG_CACHE_HOME/capalith/models`, `~/.cache/capalith/models` by default); it needs the network once. Both commands print the model's path when they work.
 
+   <!-- stranger-install:model -->
    ```bash
    capalith-model provision
    capalith-model verify
@@ -142,12 +146,23 @@ To rebuild a reviewed development wheel with matching bytes, use the [declared b
 
 ### Connect your agent
 
-One command connects the two most common clients (each from its own documentation: [Claude Code, "Add a local stdio server"](https://code.claude.com/docs/en/mcp); [Codex, "MCP"](https://developers.openai.com/codex/mcp)). The `--` separates the client's own options from Capalith's command:
+Install your client first using its own instructions: [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli). Then run its connection command below ([Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp), [Codex's MCP documentation](https://developers.openai.com/codex/mcp)). The `--` separates the client's own options from Capalith's command:
 
+<!-- stranger-install:connect -->
 ```bash
 claude mcp add --transport stdio capalith -- capalith-mcp
 codex mcp add capalith -- capalith-mcp
 ```
+
+Check the connections without an API key or login:
+
+<!-- stranger-install:check -->
+```bash
+claude mcp get capalith
+codex mcp list
+```
+
+Claude Code should report `Status: Connected`: it starts the server and completes its MCP handshake. Codex's list confirms registration only. A model conversation in either client needs that client's own account; these checks do not prove an agent choosing or calling a tool.
 
 To search one more skill folder of your own, add `--extra-source /absolute/path` after `capalith-mcp` in the same command. Other clients take the same command in their own MCP settings, as below.
 
@@ -180,6 +195,7 @@ For profile-local model and catalog storage, set `CAPALITH_SEMANTIC_MODEL` durin
 
 ### Check that it works
 
+<!-- stranger-install:query -->
 Ask your agent: "Find a skill for tuning a violin." The agent searches in its own words; for the search `tuning a violin` the answer below is exactly what Capalith returned, on three made-up skills (violin tuning, pasta cooking, tide tables). The first search prepares the catalog and answers in about a second or two; later searches answer in a fraction of a second. The path after `read:` is the full path of that skill's `SKILL.md`; here it is shown with your home folder as a placeholder.
 
 ```
