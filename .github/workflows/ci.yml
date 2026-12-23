@@ -22,7 +22,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --require-hashes -r requirements-build.txt
+      - name: Build the candidate wheel with the declared backend
+        env:
+          SOURCE_DATE_EPOCH: "0"
+        run: python -c "from setuptools.build_meta import build_wheel; build_wheel('dist')"
+      - name: README release and candidate installs outside the checkout, no logins
+        run: python tools/check_stranger_install.py --root "${{ runner.temp }}/capalith-stranger" --wheel-dir dist
+
+  # Keep only one Mac job eligible for a runner, with the README check first.
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds
+  stranger-install-macos:
+    name: "README install and MCP, macos-15"
+    runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,23 +110,36 @@ jobs:
         run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
 
   macos:
-    name: "macOS arm64, CPython ${{ matrix.python }}"
+    name: "macOS arm64, CPython 3.11"
+    needs: stranger-install-macos
+    # Continue the chain after a failed or cancelled check without masking its result.
+    if: ${{ always() }}
     runs-on: macos-15
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - python: "3.11"
-            lock: requirements-macos-arm64-py311.txt
-          - python: "3.12"
-            lock: requirements-macos-arm64-py312.txt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: ${{ matrix.python }}
-      - run: python -m pip install --require-hashes -r ${{ matrix.lock }}
+          python-version: "3.11"
+      - run: python -m pip install --require-hashes -r requirements-macos-arm64-py311.txt
+      - run: PYTHONWARNINGS=error python -m unittest discover -s tests -v
+      - name: Provision and execute the default semantic model
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/capalith-model-cache
+        run: python -c "from capalith import semantic; semantic.provision_model(); assert len(semantic.embed_query('native platform smoke')) == semantic.dimensions() * 4"
+
+  macos-py312:
+    name: "macOS arm64, CPython 3.12"
+    needs: macos
+    if: ${{ always() }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --require-hashes -r requirements-macos-arm64-py312.txt
       - run: PYTHONWARNINGS=error python -m unittest discover -s tests -v
       - name: Provision and execute the default semantic model
         env:
