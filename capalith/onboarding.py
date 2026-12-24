@@ -10,23 +10,33 @@ from typing import Sequence
 
 import yaml
 
-from capalith.intake import scan_git_source, scan_local_source
+from capalith.intake import _skip_reason, scan_git_source, scan_local_source
 from capalith.store import LinkInPath, Store, StoreError, StoreLinkRefused, open_or_create
 from capalith.settings import load_settings, settings_operation
 from capalith.textsafe import visible
 
 PROJECT_LINK_SKIPPED = "project_link_skipped"
+FOLDER_SKIPPED = "folder_skipped"
 
 
 def _is_within(path: Path, folders: Sequence[Path]) -> bool:
     return any(path.is_relative_to(folder) for folder in folders)
 
 
-def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path]) -> list[Path]:
+def _require_readable(folder: Path) -> None:
+    """Raise the system's own error when a folder cannot be listed, or can be listed but not entered."""
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            entry.stat(follow_symlinks=False)
+            return
+
+
+def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path], unreadable: list[str]) -> list[Path]:
     """A skill folder and the folders its category and skill links lead to, never links inside a bundle.
 
-    With `allowed`, a link that leads outside those folders is noted in `refused` and not followed. Intake still
-    owns no-follow observation and rejects bundle links.
+    With `allowed`, a link that leads outside those folders is noted in `refused` and not followed. A link to a folder
+    that cannot be read is noted in `unreadable`, with the reason. Intake still owns no-follow observation and rejects
+    bundle links; it names an unreadable folder that is not a link.
     """
     roots = [root]
     visited: set[Path] = set()
@@ -45,16 +55,22 @@ def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path
         outside = [name for name in names if allowed is not None and not _is_within((path / name).resolve(), allowed)]
         refused.extend(path / name for name in outside)
         dirs[:] = [name for name in names if name not in outside]
+        for name in [name for name in dirs if os.path.islink(path / name)]:       # False, not an error, where it cannot look
+            try:
+                _require_readable(path / name)
+            except OSError as error:
+                unreadable.append(_skip_reason(path / name, error))
+                dirs.remove(name)
     return roots
 
 
-def with_linked_roots(roots: Sequence[Path]) -> list[Path]:
+def with_linked_roots(roots: Sequence[Path], unreadable: list[str]) -> list[Path]:
     """Folders the user configured, each followed by the folders its category and skill links lead to."""
     selected: list[Path] = []
     for root in roots:
         selected.append(root)
         try:
-            selected.extend(_linked_roots(root.expanduser().resolve(strict=True), None, [])[1:])
+            selected.extend(_linked_roots(root.expanduser().resolve(strict=True), None, [], unreadable)[1:])
         except (OSError, RuntimeError):
             continue               # preparation checks the folder itself and reports what is wrong with it
     return selected
@@ -66,7 +82,7 @@ def links_left_out(roots: Sequence[Path]) -> list[str]:
     allowed = [root.resolve() for root in roots]
     for root in allowed:
         try:
-            _linked_roots(root, allowed, refused)
+            _linked_roots(root, allowed, refused, [])     # links that stay inside are intake's to read and to name
         except (OSError, RuntimeError):
             continue
     return [f"cannot use {visible(link)}: it links outside the folders in source_paths; add its target there to search it"
@@ -151,14 +167,23 @@ def discover_sources(
             if not root.is_dir():
                 raise ValueError("skill source must be a directory")
             refused: list[Path] = []
+            unreadable: list[str] = []
             if project and not _is_within(root, allowed):
                 refused.append(supplied)
             else:
-                found[position] = _linked_roots(root, allowed if project else None, refused)
+                try:
+                    _require_readable(root)
+                except OSError as error:
+                    if origin == "extra":
+                        raise                  # the user asked for this folder: setup stops
+                    warnings.append(f"{FOLDER_SKIPPED}: {_skip_reason(supplied, error)}")
+                    continue
+                found[position] = _linked_roots(root, allowed if project else None, refused, unreadable)
             if not project:
                 allowed.extend(found[position])
             warnings.extend(f"{PROJECT_LINK_SKIPPED}: cannot use {visible(link)}: "
                             "it links outside the project and your own skill folders" for link in refused)
+            warnings.extend(f"{FOLDER_SKIPPED}: {reason}" for reason in unreadable)
         except FileNotFoundError:
             if origin == "extra":
                 warnings.append("source_unavailable:extra")

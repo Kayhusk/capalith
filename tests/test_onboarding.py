@@ -634,6 +634,58 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(f"Skipped while indexing: cannot use {source / 'linked-skill'}: it links outside the folders in "
                              "source_paths; add its target there to search it", result.structured_content["skipped"])
 
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_a_folder_that_cannot_be_read_is_named_and_the_other_skills_are_found(self) -> None:
+        # 0600 can be listed but not entered, 0 not even listed.
+        for mode in (0o600, 0):
+            for selection in ("source", "extra", "host", "host folder itself", "plain folder"):
+                with self.subTest(mode=oct(mode), selection=selection), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory).resolve()
+                    home, project = root / "home", root / "project"
+                    (project / ".git").mkdir(parents=True)
+                    skills = home / ".claude/skills" if selection.startswith("host") else root / "skills"
+                    make_skill(skills, "kept-skill")
+                    if selection == "host folder itself":
+                        closed = named = home / ".codex/skills"
+                        make_skill(closed, "closed-skill")
+                    elif selection == "plain folder":           # not a link: a category folder of the source
+                        closed = skills / "category"
+                        inside = make_skill(closed, "closed-skill")
+                        named = inside if mode else closed
+                    else:
+                        closed, named = make_skill(root / "elsewhere", "closed-skill"), skills / "linked-skill"
+                        named.symlink_to(closed, target_is_directory=True)
+                    arguments = {"source": ["--source", str(skills)], "extra": ["--extra-source", str(skills)],
+                                 "plain folder": ["--extra-source", str(skills)]}.get(selection, [])
+                    query = {"query": "kept-skill", **({} if selection == "source" else {"workspace": str(project)})}
+                    environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(home), "XDG_DATA_HOME": str(root / "data")})
+                    closed.chmod(mode)
+                    try:
+                        result = anyio.run(managed_call, arguments, environment, "discover", query)
+                    finally:
+                        closed.chmod(0o700)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual("exact", result.structured_content["status"])
+                    self.assertEqual(f"Skipped while indexing: cannot use {named}: Permission denied",
+                                     result.structured_content.get("skipped"))
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_an_added_folder_that_cannot_be_read_still_stops_the_setup(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_skill(root / "home/.claude/skills", "kept-skill")
+            added = root / "added"
+            make_skill(added, "added-skill")
+            environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_DATA_HOME": str(root / "data")})
+            added.chmod(0o600)
+            try:
+                result = anyio.run(managed_call, ["--extra-source", str(added)], environment, "discover",
+                                   {"query": "kept-skill", "workspace": str(root)})
+            finally:
+                added.chmod(0o700)
+            self.assertTrue(result.is_error)
+            self.assertIn("catalog_setup_failed", result.content[0].text)
+
     def test_simultaneous_connections_share_registration_and_priority(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
