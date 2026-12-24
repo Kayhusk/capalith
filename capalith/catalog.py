@@ -580,6 +580,28 @@ def _metadata_problem(name: object, description: object, metadata: object) -> st
     return None
 
 
+class _RepeatedValue(yaml.MarkedYAMLError):
+    pass
+
+
+class _FrontMatterLoader(yaml.SafeLoader):
+    """YAML without the two marks that repeat other values: a few lines of them can stand for any amount of data.
+
+    They are refused while the nodes are read, before any value is built from them.
+    """
+
+    def compose_node(self, parent, index):
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent) and event.anchor in self.anchors:      # an unknown one is a plain mistake
+            raise _RepeatedValue(problem="repeats another value with an alias (*); write the value itself",
+                                 problem_mark=event.start_mark)
+        node = super().compose_node(parent, index)
+        if node.tag == "tag:yaml.org,2002:merge":
+            raise _RepeatedValue(problem="has a merge key (<<); write its keys and values themselves",
+                                 problem_mark=node.start_mark)
+        return node
+
+
 def _yaml_problem(raw: str, error: Exception) -> str:
     """Where front matter stops being YAML and what to do about it. None of the file's own text is repeated."""
     mark = getattr(error, "problem_mark", None)
@@ -587,6 +609,8 @@ def _yaml_problem(raw: str, error: Exception) -> str:
     if mark is None or mark.line >= len(lines):
         return "the lines between --- are not valid YAML; put values with special characters in quotes"
     line, where = lines[mark.line], f"line {mark.line + 2}"        # line 1 is the opening ---
+    if isinstance(error, _RepeatedValue):
+        return f"{where} {error.problem}"
     if "\t" in line[: len(line) - len(line.lstrip())]:
         return f"{where} is indented with a tab; use spaces"
     # The key this line belongs to: the nearest line, from here up, that is not indented.
@@ -620,7 +644,7 @@ def _parse_frontmatter(
         return "it has no closing --- line after the description; add it"
     raw = "".join(lines[1:end])
     try:
-        value = yaml.safe_load(raw)
+        value = yaml.load(raw, Loader=_FrontMatterLoader)
     except Exception as error:
         return _yaml_problem(raw, error)
     if type(value) is not dict:

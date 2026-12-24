@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
-from capalith.catalog import CatalogError, _recommend, build_discovery, extract_catalog
+import yaml
+
+from capalith.catalog import CatalogError, _parse_frontmatter, _recommend, build_discovery, extract_catalog
 from capalith.identity import artifact_id, hash_bundle
 from capalith.intake import scan_local_source
 from capalith.store import SCHEMA_VERSION, Store, StoreError
@@ -162,6 +164,12 @@ class CatalogTests(unittest.TestCase):
             ("tab", f"{top}description: Help.\nmetadata:\n\tkey: value\n---\n", "line 5 is indented with a tab; use spaces"),
             ("special character", f"{top}description: @team help\n---\n",
              "line 3 is not valid YAML; if the description holds special characters, put it in quotes"),
+            ("emphasis", f"{top}description: *Always* help\n---\n",
+             "line 3 is not valid YAML; if the description holds special characters, put it in quotes"),
+            ("alias", f"{top}description: Help.\nmetadata:\n  one: &text words\n  two: *text\n---\n",
+             "line 6 repeats another value with an alias (*); write the value itself"),
+            ("merge key", f"{top}description: Help.\nmetadata:\n  <<: {{one: words}}\n---\n",
+             "line 5 has a merge key (<<); write its keys and values themselves"),
             ("unreadable value", f"{top}description: 2026-13-01\n---\n",
              "the lines between --- are not valid YAML; put values with special characters in quotes"),
             ("no description", f"{top}---\n", "it has no description; add one between the --- lines"),
@@ -202,6 +210,16 @@ class CatalogTests(unittest.TestCase):
                 with self.subTest(scan=scan):
                     self.assertEqual(sorted(expected), sorted(scan_local_source(store, source.id).skipped))
             self.assertEqual(["good"], [found["name"] for found in store.discover("skill good alpha help")["candidates"]])
+
+    def test_front_matter_that_repeats_values_is_refused_before_any_value_is_built(self) -> None:
+        top = "---\nname: alpha\ndescription: Help.\nmetadata:\n"
+        for lines, built in (("  one: &text words\n  two: *text\n", False), ("  <<: {one: words}\n", False),
+                             ("  one: &text words\n  two: '<<'\n", True)):        # a mark nobody refers to, and plain text
+            with self.subTest(lines=lines), patch.object(
+                    yaml.SafeLoader, "construct_document", autospec=True, side_effect=yaml.SafeLoader.construct_document) as build:
+                parsed = _parse_frontmatter(f"{top}{lines}---\n")
+                self.assertEqual((built, built), (build.called, not isinstance(parsed, str)), parsed)
+        self.assertEqual({"one": "words", "two": "<<"}, parsed[0]["metadata"])
 
     def test_literal_block_description_is_normalized_and_admitted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
