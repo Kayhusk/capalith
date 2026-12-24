@@ -25,6 +25,7 @@ from capalith import __version__
 from capalith.catalog import CatalogError
 from capalith import answer, usage
 from capalith.cli import _configuration_report
+from capalith.filesystem import raise_open_file_limit
 from capalith.onboarding import PROJECT_LINK_SKIPPED, discover_sources, links_left_out, prepare_catalog, with_linked_roots
 from capalith.store import Store, StoreError, StoreDirectoryUntrusted, StoreLinkRefused, StoreSchemaNewer
 from capalith.settings import SettingsError, defaults, load_settings, settings_snapshot
@@ -661,6 +662,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if any(not path.is_absolute() for path in arguments.extra_source):
         parser.error("--extra-source requires an absolute path")
     try:
+        raise_open_file_limit()
         database = Path(os.path.abspath(arguments.db)) if arguments.db else None
         skipped: list[str] = []
         prepare = (lambda: prepare_catalog(with_linked_roots(arguments.source or ()), arguments.git or (), skipped=skipped)) if managed else None
