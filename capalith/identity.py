@@ -80,6 +80,8 @@ def _list_directory(
 ) -> list[tuple[str, bytes, os.stat_result]]:
     entries: list[tuple[str, bytes, os.stat_result]] = []
     for name in fs.listdir(descriptor):
+        if name == ".git":     # a clone's own records (a folder, or a file in a worktree), never part of a skill
+            continue
         try:
             encoded_name = name.encode("utf-8")
         except UnicodeEncodeError as error:
