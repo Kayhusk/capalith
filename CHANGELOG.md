@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-24)
 
 - Prepare a public beta with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds two optional settings, `answer.max_redirect_lookups` and `answer.skipped_path_chars`, and no new catalog format beyond 0.2.4: upgrade every program that shares a settings file before you use them, because earlier versions refuse keys they don't know. Follow the earlier upgrade notes if you are coming from an older version.
 - Add checks that install the README's published wheel and the built candidate in separate clean homes, provision and verify the model, connect Claude Code, register Codex and search example skills through the installed server. They require no login or API key. They passed on GitHub's hosted Linux, macOS (macos-15) and Windows runners, and the full suite passed on macOS arm64 with Python 3.11 and 3.12. Desktop installation and a model choosing a tool remain outside this proof.
