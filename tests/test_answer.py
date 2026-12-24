@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -291,6 +292,24 @@ class ShapeTests(unittest.TestCase):
         page = [redirector, candidate("animate", similarity=0.5)]
         both = answer.shape(FakeStore([]), result(page, query="tune easing of a modal"), "short")
         self.assertEqual("for choosing easing or duration use animate", both["candidates"][0]["instead"])
+
+    def test_a_description_with_wide_spacing_is_read_promptly(self):
+        for gap in (" " * 3000, "\n" * 3000, " ," * 1500):
+            redirector = candidate("form-filler", words=("form",), description=f"Fills a form for{gap}people.")
+            with self.subTest(gap=gap[:2]):
+                started = time.perf_counter()
+                self.assertEqual([], answer._redirects(redirector, {"form"}, CONFIG))
+                self.assertEqual([], answer._REDIRECT.findall(redirector["description"]))
+                self.assertLess(time.perf_counter() - started, 1.0)
+
+    def test_a_for_x_use_y_sentence_is_read_across_line_breaks_and_short_words(self):
+        for description, expected in (
+            ("For choosing\n    easing,\n    use   `animate`.", ("choosing easing", "animate")),
+            ("For CI, use pipelines.", ("CI,", "pipelines")),
+        ):
+            with self.subTest(description=description):
+                redirector = candidate("animation-performance", words=("easing",), description=description)
+                self.assertEqual([expected], answer._redirects(redirector, {"easing", "ci"}, CONFIG))
 
     def test_messages_cannot_reach_attributes_or_unknown_fields(self):
         for bad in ("{name.__class__}", "{other}", "{name!r}", "{name:>9}", "{0}", "{"):

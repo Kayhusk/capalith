@@ -19,9 +19,10 @@ from typing import Any
 from capalith.settings import load_settings
 
 _WORD = re.compile(r"\w+")
-# "For choosing easing or duration use animate": a skill naming its better sibling.
+# "For choosing easing or duration use animate": a skill naming its better sibling. Read from text whose whitespace is
+# already collapsed; every repeat is bounded or possessive, so the time stays proportional to the length of the text.
 _REDIRECT = re.compile(
-    r"\bfor\s+([^.;:]{3,140}?)[,\s]+use\s+[`'\"]?([a-z0-9]+(?:-[a-z0-9]+)*)[`'\"]?",
+    r"\bfor\s++([^.;:]{3,140}?)[,\s]{1,2}use\s++[`'\"]?([a-z0-9]+(?:-[a-z0-9]+)*)[`'\"]?",
     re.IGNORECASE,
 )
 
@@ -160,10 +161,10 @@ def _read_path(source: Any, bundle_path: str) -> str | None:
 def _redirects(candidate: dict[str, Any], tokens: set[str], config: dict[str, Any]) -> list[tuple[str, str]]:
     hidden = {word.casefold() for word in config["hide_words"]}
     found: list[tuple[str, str]] = []
-    for clause, target in _REDIRECT.findall(str(candidate["description"])):
+    for clause, target in _REDIRECT.findall(" ".join(str(candidate["description"]).split())):
         relevant = (tokens - hidden) & set(_words(clause))
         if relevant and target != candidate["name"]:
-            found.append((" ".join(clause.split()), target))
+            found.append((clause.strip(), target))
     return found
 
 
