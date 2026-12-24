@@ -424,6 +424,10 @@ def _stage_git_source(
             _verify_bundle_paths(root, descriptors[0], tuple(kept))
         finally:
             _close_descriptors(descriptors)
+        for observation in observations:
+            if observation.catalog.problem:            # stored, but no search can find it
+                file = "SKILL.md" if observation.bundle_path == "." else f"{observation.bundle_path}/SKILL.md"
+                skipped[observation.bundle_path] = visible(f"cannot use {file} in {source.locator}: {observation.catalog.problem}")
         return GitRevision(requested_ref, resolved_commit), observations, skipped
 
 
@@ -612,6 +616,8 @@ def scan_local_source(store: Store, source_id: str) -> ScanResult:
                 # One skill that can't be read whole is left out and named; the others are still indexed.
                 skipped.append(_skip_reason(root if bundle_path == "." else root / bundle_path, error))
                 continue
+            if observations[-1].catalog.problem:       # stored, but no search can find it
+                skipped.append(visible(f"cannot use {root / bundle_path / 'SKILL.md'}: {observations[-1].catalog.problem}"))
             kept.append(bundle)
         _verify_bundle_paths(root, descriptors[0], tuple(kept))
     finally:

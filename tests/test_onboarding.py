@@ -582,6 +582,36 @@ class OnboardingTests(unittest.TestCase):
                                 self.assertEqual([reason], report.structured_content["catalog"]["skipped_skills"])
             anyio.run(exercise)
 
+    def test_a_skill_with_invalid_front_matter_is_named_until_it_is_corrected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_skill(root / "skills", "kept-skill")
+            broken = make_skill(root / "skills", "broken-skill") / "SKILL.md"
+            broken.write_text("---\nname: broken-skill\ndescription: Use when: the user asks\n---\n")
+            reason = f"cannot use {broken}: line 3 has a colon inside the description; put the description in quotes"
+
+            async def exercise() -> None:
+                parameters = StdioServerParameters(command=sys.executable, args=["-m", "capalith.mcp_server"],
+                                                   env={**os.environ, "XDG_DATA_HOME": str(root / "data")})
+                async with stdio_client(parameters) as streams:
+                    async with ClientSession(*streams) as session:
+                        await session.initialize()
+                        found = await session.call_tool("discover", {
+                            "query": "broken-skill", "source_paths": [str(root / "skills")],
+                            "host_homes": {host: str(root / host) for host in ("hermes", "claude", "codex")}})
+                        self.assertEqual(f"Skipped while indexing: {reason}", found.structured_content["skipped"])
+                        self.assertTrue(found.content[0].text.endswith(reason))
+                        for tool in ("config_show", "index_skills"):
+                            report = await session.call_tool(tool, {})
+                            self.assertEqual([reason], report.structured_content["catalog"]["skipped_skills"], tool)
+                        broken.write_text('---\nname: broken-skill\ndescription: "Use when: the user asks"\n---\n')
+                        report = await session.call_tool("index_skills", {})
+                        self.assertNotIn("skipped_skills", report.structured_content["catalog"])
+                        found = await session.call_tool("discover", {"query": "broken-skill"})
+                        self.assertEqual("exact", found.structured_content["status"])
+                        self.assertNotIn("skipped", found.structured_content)
+            anyio.run(exercise)
+
     def test_source_option_follows_skill_links_and_source_paths_names_them(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

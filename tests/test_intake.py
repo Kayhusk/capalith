@@ -144,7 +144,9 @@ class IntakeTests(unittest.TestCase):
             store = Store(root / "catalog.sqlite3")
             store.initialize()
             source = store.add_local_source(root / "skills")
-            self.assertEqual(ScanResult(source.id, 3, 0), scan_local_source(store, source.id))
+            note = (f"cannot use {root / 'skills/broken/SKILL.md'}: "
+                    "the description holds a broken character escape; write the character itself")
+            self.assertEqual(ScanResult(source.id, 3, 0, (note,)), scan_local_source(store, source.id))
             for name, description in (("plain", "Plain text."), ("emoji", "Ship it \N{ROCKET} fast")):
                 self.assertEqual(description, store.discover(name)["candidates"][0]["description"])
             self.assertEqual([], store.discover("broken")["candidates"])
@@ -208,6 +210,26 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual({"skills/beta": reason}, report.skipped)
             self.assertFalse(report.current)
             # Once scanned, the skill is still reported as left out, and nothing else is outstanding.
+            self.assertEqual((reason,), scan_git_source(store, source.id)[0].skipped)
+            report = intake.review_git_source(store, source.id)
+            self.assertEqual(((), {"skills/beta": reason}, True), (report.absent, report.skipped, report.current))
+
+    def test_git_scan_and_review_name_a_skill_with_invalid_front_matter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            make_skill(work / "skills", "alpha")
+            broken = make_skill(work / "skills", "beta") / "SKILL.md"
+            broken.write_text("---\nname: beta\ndescription: Use when: the user asks\n---\n")
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skills")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            reason = (f"cannot use skills/beta/SKILL.md in {remote.as_uri()}: "
+                      "line 3 has a colon inside the description; put the description in quotes")
+            self.assertEqual({"skills/beta": reason}, intake.review_git_source(store, source.id).skipped)
             self.assertEqual((reason,), scan_git_source(store, source.id)[0].skipped)
             report = intake.review_git_source(store, source.id)
             self.assertEqual(((), {"skills/beta": reason}, True), (report.absent, report.skipped, report.current))

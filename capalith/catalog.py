@@ -57,6 +57,7 @@ class CatalogObservation:
     resources: tuple[CatalogResource, ...]
     relationships: tuple[CatalogRelationship, ...]
     reason: str | None = None
+    problem: str | None = None      # for an invalid skill: what its author can do, in words; not stored
 
 
 def extract_catalog(
@@ -70,46 +71,42 @@ def extract_catalog(
         (resource for resource in resources if resource.path == "SKILL.md"), None
     )
     if skill is None or skill.text is None:
-        return _invalid(resources, "invalid_skill_text")
+        return _invalid(resources, "invalid_skill_text", "it is not UTF-8 text; save it as UTF-8")
 
     parsed = _parse_frontmatter(skill.text)
-    if parsed is None:
-        return _invalid(resources, "invalid_frontmatter", skill.text)
+    if isinstance(parsed, str):
+        return _invalid(resources, "invalid_frontmatter", parsed, skill.text)
     frontmatter, raw, evidence_lines = parsed
     name = frontmatter.get("name")
     description = frontmatter.get("description")
     metadata = frontmatter.get("metadata", {})
-    if (
-        type(name) is not str
-        or not _NAME.fullmatch(name)
-        or len(name) > 64
-        or type(description) is not str
-        or not description.strip()
-        or type(metadata) is not dict
-    ):
-        return _invalid(resources, "invalid_frontmatter", skill.text, raw)
+    problem = _metadata_problem(name, description, metadata)
+    if problem is not None:
+        return _invalid(resources, "invalid_frontmatter", problem, skill.text, raw)
     try:
         # JSON-style escapes write one emoji as two halves, which YAML keeps apart: join them. A lone half is not text.
         description = description.strip().encode("utf-16", "surrogatepass").decode("utf-16")
     except UnicodeDecodeError:
-        return _invalid(resources, "invalid_frontmatter", skill.text, raw)
+        return _invalid(resources, "invalid_frontmatter",
+                        "the description holds a broken character escape; write the character itself", skill.text, raw)
 
     relationships: list[CatalogRelationship] = []
     for metadata_key, kind in _RELATIONSHIP_KEYS.items():
         if metadata_key not in metadata:
             continue
         value = metadata[metadata_key]
+        problem = f"{metadata_key} must be skill names separated by commas"
         if type(value) is not str:
-            return _invalid(resources, "invalid_relationship", skill.text, raw)
+            return _invalid(resources, "invalid_relationship", problem, skill.text, raw)
         targets = [target.strip() for target in value.split(",")]
         if any(
             not target or not _NAME.fullmatch(target) or len(target) > 64
             for target in targets
         ):
-            return _invalid(resources, "invalid_relationship", skill.text, raw)
+            return _invalid(resources, "invalid_relationship", problem, skill.text, raw)
         line = evidence_lines.get(metadata_key)
         if line is None:
-            return _invalid(resources, "invalid_relationship", skill.text, raw)
+            return _invalid(resources, "invalid_relationship", problem, skill.text, raw)
         for target in sorted(set(targets)):
             relationships.append(CatalogRelationship(kind, target, metadata_key, line))
 
@@ -552,6 +549,7 @@ def _coverage_uncertainty(
 def _invalid(
     resources: tuple[CatalogResource, ...],
     reason: str,
+    problem: str,
     skill_text: str | None = None,
     raw_frontmatter: str | None = None,
 ) -> CatalogObservation:
@@ -564,15 +562,51 @@ def _invalid(
         resources,
         (),
         reason,
+        problem,
     )
+
+
+def _metadata_problem(name: object, description: object, metadata: object) -> str | None:
+    for label, value in (("name", name), ("description", description)):
+        if value is None or type(value) is str and not value.strip():
+            return f"it has no {label}; add one between the --- lines"
+        if type(value) is not str:
+            return f"the {label} is not text; put it in quotes"
+    if not _NAME.fullmatch(str(name)) or len(str(name)) > 64:
+        return "the name may hold only lowercase letters, digits and single hyphens between them, at most 64 characters"
+    if type(metadata) is not dict:
+        return "metadata must hold indented key: value lines"
+    return None
+
+
+def _yaml_problem(raw: str, error: Exception) -> str:
+    """Where front matter stops being YAML and what to do about it. None of the file's own text is repeated."""
+    mark = getattr(error, "problem_mark", None)
+    lines = raw.splitlines()
+    if mark is None or mark.line >= len(lines):
+        return "the lines between --- are not valid YAML; put values with special characters in quotes"
+    line, where = lines[mark.line], f"line {mark.line + 2}"        # line 1 is the opening ---
+    if "\t" in line[: len(line) - len(line.lstrip())]:
+        return f"{where} is indented with a tab; use spaces"
+    # The key this line belongs to: the nearest line, from here up, that is not indented.
+    owner = next((above for above in reversed(lines[: mark.line + 1]) if above[:1].strip()), "")
+    key = owner.partition(":")[0]
+    known = key in ("name", "description")
+    if getattr(error, "problem", None) == "mapping values are not allowed here":
+        inside, quoted = (f"the {key}", f"the {key}") if known else ("a value", "the value")
+        if line is owner:
+            return f"{where} has a colon inside {inside}; put {quoted} in quotes"
+        return f"{where} has a colon inside {inside}, or a wrong indent; put {quoted} in quotes or correct the indent"
+    return f"{where} is not valid YAML; if {f'the {key}' if known else 'the value'} holds special characters, put it in quotes"
 
 
 def _parse_frontmatter(
     text: str,
-) -> tuple[dict[object, object], str, dict[str, int]] | None:
+) -> tuple[dict[object, object], str, dict[str, int]] | str:
+    """The front matter, or what is wrong with it."""
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
-        return None
+        return "its first line must be ---, followed by a name, a description and another ---"
     end = next(
         (
             index
@@ -582,17 +616,19 @@ def _parse_frontmatter(
         None,
     )
     if end is None:
-        return None
+        return "it has no closing --- line after the description; add it"
     raw = "".join(lines[1:end])
     try:
         value = yaml.safe_load(raw)
-    except Exception:
-        return None
+    except Exception as error:
+        return _yaml_problem(raw, error)
     if type(value) is not dict:
-        return None
+        return "the lines between --- must read like name: my-skill and description: what it does"
     evidence_lines = _relationship_evidence_lines(raw)
     if evidence_lines is None:
-        return None
+        if type(value.get("metadata", {})) is not dict:
+            return "metadata must hold indented key: value lines"
+        return "a key is there twice; keep one"
     return value, raw, evidence_lines
 
 

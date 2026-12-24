@@ -150,6 +150,59 @@ class CatalogTests(unittest.TestCase):
                 if reason is not None:
                     self.assertEqual(reason, observation.reason)
 
+    def test_a_scan_names_each_skill_it_cannot_use_and_what_to_do(self) -> None:
+        top = "---\nname: alpha\n"
+        cases = (
+            ("colon", f"{top}description: Use when: the user asks\n---\n",
+             "line 3 has a colon inside the description; put the description in quotes"),
+            ("colon on a later line", f"{top}description: Use this\n  when: the user asks\n---\n",
+             "line 4 has a colon inside the description, or a wrong indent; put the description in quotes or correct the indent"),
+            ("colon elsewhere", f"{top}description: Help.\nlicense: MIT: free\n---\n",
+             "line 4 has a colon inside a value; put the value in quotes"),
+            ("tab", f"{top}description: Help.\nmetadata:\n\tkey: value\n---\n", "line 5 is indented with a tab; use spaces"),
+            ("special character", f"{top}description: @team help\n---\n",
+             "line 3 is not valid YAML; if the description holds special characters, put it in quotes"),
+            ("unreadable value", f"{top}description: 2026-13-01\n---\n",
+             "the lines between --- are not valid YAML; put values with special characters in quotes"),
+            ("no description", f"{top}---\n", "it has no description; add one between the --- lines"),
+            ("empty description", f"{top}description:\n---\n", "it has no description; add one between the --- lines"),
+            ("no name", "---\ndescription: Help.\n---\n", "it has no name; add one between the --- lines"),
+            ("name style", "---\nname: My Skill\ndescription: Help.\n---\n",
+             "the name may hold only lowercase letters, digits and single hyphens between them, at most 64 characters"),
+            ("name is a number", "---\nname: 2026\ndescription: Help.\n---\n", "the name is not text; put it in quotes"),
+            ("list as description", f"{top}description: [draft]\n---\n", "the description is not text; put it in quotes"),
+            ("half an emoji", f'{top}description: "Half \\ud83d"\n---\n',
+             "the description holds a broken character escape; write the character itself"),
+            ("not closed", f"{top}description: Help.\n# Alpha\n", "it has no closing --- line after the description; add it"),
+            ("no front matter", "# Alpha\n", "its first line must be ---, followed by a name, a description and another ---"),
+            ("not a mapping", "---\n- name\n- description\n---\n",
+             "the lines between --- must read like name: my-skill and description: what it does"),
+            ("same key twice", f"{top}name: alpha\ndescription: Help.\n---\n", "a key is there twice; keep one"),
+            ("metadata", f"{top}description: Help.\nmetadata: none\n---\n", "metadata must hold indented key: value lines"),
+            ("relationship", f"{top}description: Help.\nmetadata:\n  capalith.requires: Not Valid\n---\n",
+             "capalith.requires must be skill names separated by commas"),
+            ("not text", b"\xff\xfe", "it is not UTF-8 text; save it as UTF-8"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_catalog_skill(root / "skills", "good").joinpath("notes.md").write_text("---\ntitle: a: b\n---\n")
+            (root / "skills/README.md").write_text("---\ntitle: a: b\n---\n")     # plain Markdown is nobody's broken skill
+            (root / "skills/notes").mkdir()
+            (root / "skills/notes/today.md").write_text("# Today\n")
+            expected = []
+            for label, content, problem in cases:
+                file = root / "skills" / label.replace(" ", "-") / "SKILL.md"
+                file.parent.mkdir()
+                file.write_bytes(content if isinstance(content, bytes) else content.encode())
+                expected.append(f"cannot use {file}: {problem}")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_local_source(root / "skills")
+            for scan in ("first", "unchanged"):
+                with self.subTest(scan=scan):
+                    self.assertEqual(sorted(expected), sorted(scan_local_source(store, source.id).skipped))
+            self.assertEqual(["good"], [found["name"] for found in store.discover("skill good alpha help")["candidates"]])
+
     def test_literal_block_description_is_normalized_and_admitted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory) / "humanizer"
