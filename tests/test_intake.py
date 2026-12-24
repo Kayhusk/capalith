@@ -318,6 +318,23 @@ class IntakeTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_a_path_folder_that_cannot_be_read_is_passed_over_when_looking_for_git(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            closed, tools = root / "closed", root / "tools"
+            for folder in (closed, tools):
+                folder.mkdir()
+                (folder / "git").write_bytes(b"")
+                (folder / "git").chmod(0o755)
+            closed.chmod(0)
+            try:
+                self.assertEqual(str(tools / "git"), intake._git_program(os.pathsep.join((str(closed), str(tools))), "git"))
+                with self.assertRaisesRegex(StoreError, "Git was not found"):
+                    intake._git_program(str(closed), "git")
+            finally:
+                closed.chmod(0o700)
+
     def test_git_scan_does_not_run_git_in_the_current_folder(self) -> None:
         real_git = shutil.which("git")
         self.assertIsNotNone(real_git, "the Git intake tests require installed Git")

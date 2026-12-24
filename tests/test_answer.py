@@ -275,6 +275,29 @@ class ShapeTests(unittest.TestCase):
                 self.assertEqual("deck-polish", listed["candidates"][0]["name"])
                 self.assertIn("capalith-model provision", listed["_text"].splitlines()[-1])
 
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_a_model_folder_that_cannot_be_read_leaves_word_search_working(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "skills/deck-polish").mkdir(parents=True)
+            (root / "skills/deck-polish/SKILL.md").write_text(
+                "---\nname: deck-polish\ndescription: Improve the look of presentation decks.\n---\n# Decks\n")
+            closed = root / "closed"
+            closed.mkdir()
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
+                                                "CAPALITH_SEMANTIC_MODEL": str(closed / "model")})
+            with patch.dict(os.environ, environment, clear=True):
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                scan_local_source(store, store.add_local_source(root / "skills").id)
+                closed.chmod(0)
+                try:
+                    record = store.discover("presentation help")
+                finally:
+                    closed.chmod(0o700)
+                self.assertEqual(["deck-polish"], [found["name"] for found in record["candidates"]])
+                self.assertNotEqual("model_not_installed", record["semantic"]["reason"])   # it may be there: nobody could look
+
     def test_a_body_only_hit_is_weak_with_its_reason_and_still_listed(self):
         body_only = candidate("design-taste", name_hits=0, description_hits=0)
         shaped = answer.shape(FakeStore([]), result([body_only], semantic="no_match"), "short")

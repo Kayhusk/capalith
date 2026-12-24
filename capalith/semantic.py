@@ -107,10 +107,16 @@ def model_directory() -> Path:
 
 
 def model_missing() -> bool:
-    """Whether semantic search is on but a file of its model is not on disk (contents are checked when it loads)."""
+    """Whether semantic search is on but a file of its model is not on disk (contents are checked when it loads).
+
+    A folder that cannot be read is not called missing: the model may be there.
+    """
     config = load_settings()["semantic"]
     directory = model_directory()
-    return config["enabled"] and not all((directory / name).is_file() for name in config["model"]["files"])
+    try:
+        return config["enabled"] and not all((directory / name).is_file() for name in config["model"]["files"])
+    except OSError:
+        return False
 
 
 def projection(name: str, description: str, skill_text: str) -> str:

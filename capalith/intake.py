@@ -96,10 +96,11 @@ def _git_program(path: str, name: str) -> str:
     """The full path of Git, from the absolute folders of PATH only.
 
     A bare name, or shutil.which on Windows, would also be looked up in the folder the server was started in.
+    A folder that cannot be read is passed over: os.path.isfile answers False there, Path.is_file raises.
     """
     for entry in path.split(os.pathsep):
         program = Path(entry.strip('"')) / name
-        if program.is_absolute() and program.is_file() and os.access(program, os.X_OK):
+        if program.is_absolute() and os.path.isfile(program) and os.access(program, os.X_OK):
             return str(program)
     raise StoreError("Git was not found in the absolute folders of PATH; Git sources need it")
 
