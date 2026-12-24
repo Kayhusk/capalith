@@ -6,6 +6,14 @@
 - Add checks that install the README's published wheel and the built candidate in separate clean homes, provision and verify the model, connect Claude Code, register Codex and search example skills through the installed server. They require no login or API key. They passed on GitHub's hosted Linux, macOS (macos-15) and Windows runners, and the full suite passed on macOS arm64 with Python 3.11 and 3.12. Desktop installation and a model choosing a tool remain outside this proof.
 - Keep the README on the labelled, published 0.2.4 install until 0.3.0 is available. The package description is ready for its PyPI reader; the README switches to that command only after publication is verified.
 
+### Fixed
+
+- Search stays fast when a skill's description contains long runs of spaces or line breaks. Before, one such description could make a search, and the server with it, stop answering.
+- When the search model is dropped after its idle time, memory is handed back through the C library already in use, on Linux only. Capalith no longer asks the system for a library file by name, on any platform.
+- The catalog file, the ranking cache file and any journal files beside them now get the same owner and write check as their folder. If others can write to one, Capalith refuses it with `catalog_file_untrusted`, names the file and gives the `chmod` that closes it. If another account may have changed the file, move it away and index again instead.
+- A `.git` folder or file inside a skill is no longer indexed, so a skill installed with `git clone` no longer brings its remote address and history into the catalog. Cloned skills get a new digest once. Catalogs made by earlier versions keep the old copies: if a clone address held a password or token, delete the catalog file and index again.
+- One link or unreadable file inside a skill no longer stops every other skill from being found. That skill is left out, and the search answer names the path and the reason. `config_show` lists every skill left out, and `capalith scan` now reports them under `skipped`.
+
 ## 0.2.4 (2026-12-20)
 
 - CLI input, hints and diagnostics use UTF-8 independently of the process locale, including Windows pipes. Unicode envelope reply markers and skill descriptions are preserved; malformed UTF-8 task input remains a redacted input diagnostic. Text-mode test subprocesses also select UTF-8 explicitly.
