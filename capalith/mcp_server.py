@@ -282,6 +282,18 @@ def _no_sources_text(searched: Sequence[str] | None, shown: int = 8) -> str:
             "Put a skill (a folder with a SKILL.md) in one of them, or start the server with `--extra-source /absolute/path`.")
 
 
+def _with_skipped(value: dict[str, object], skipped: Sequence[str]) -> dict[str, object]:
+    """A search answer that also says which skill could not be indexed, and why; config_show lists them all."""
+    if skipped:
+        note = f"Skipped while indexing: {skipped[0]}"
+        if len(skipped) > 1:
+            note += f" ({len(skipped) - 1} more in config_show under catalog.skipped_skills)"
+        value["skipped"] = note
+        if "_text" in value:
+            value["_text"] = f"{value['_text']}\n{note}"
+    return value
+
+
 def _failure(code: str) -> types.CallToolResult:
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=code)],
@@ -317,8 +329,9 @@ def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[st
 
 def create_server(
     database: Path | None = None, *, managed: bool = False, extra_paths: Sequence[Path] = (),
-    prepare: Callable[[], Path] | None = None,
+    prepare: Callable[[], Path] | None = None, skipped: list[str] | None = None,
 ) -> Server[Any]:
+    """`skipped` is the list a deferred `prepare` fills with the skills it left out."""
     if extra_paths and (database is not None or managed):
         raise ValueError("extra sources require automatic source discovery")
     if any(not path.is_absolute() for path in extra_paths):
@@ -326,6 +339,7 @@ def create_server(
     if prepare is not None and (not managed or database is not None):
         raise ValueError("deferred preparation requires an unprepared managed catalog")
     agent_managed = database is None and not managed
+    skipped = [] if skipped is None else skipped
     setup_error: str | None = None
     preparing = False
     catalog_lock = anyio.Lock()
@@ -380,6 +394,8 @@ def create_server(
     def catalog_report(value: dict[str, Any], current: Path | None, state: str) -> dict[str, Any]:
         value["catalog"] = {"database_path": str(current) if current else None,
                             "mode": "agent_managed" if agent_managed else "managed", "state": state}
+        if current is not None and skipped:
+            value["catalog"]["skipped_skills"] = list(skipped)
         refresh = "context_change_only" if agent_managed else "first_catalog_call_per_connection"
         value["automatic_behavior"] = ({"source_discovery": "documented_host_locations",
                                         "source_scan": "first_discover_or_context_change_or_index_skills",
@@ -468,6 +484,7 @@ def create_server(
                         selected_extras = extras
                         database = None
                         setup_attempted = True
+                        skipped.clear()
                         searched = None
                         preparing = True
                         try:
@@ -483,7 +500,7 @@ def create_server(
                                 roots = [Path(s["path"]) for s in discovered]
                             if not roots:
                                 return _failure(_no_sources_text(searched))
-                            database = await run_sync(lambda: prepare_catalog(roots))
+                            database = await run_sync(lambda: prepare_catalog(roots, skipped=skipped))
                         except (StoreSchemaNewer, StoreLinkRefused, StoreDirectoryUntrusted) as error:
                             return _failure(str(error))        # fixed texts: two numbers, or the owner's own link, escaped
                         except Exception:
@@ -511,6 +528,8 @@ def create_server(
                     return _failure("index_required")
                 value = await run_sync(lambda: _configuration_report(None) if active_database is None
                                        else _store_call(active_database, name, arguments))
+                if name == "discover":
+                    value = _with_skipped(value, skipped)
             if name == "config_show" and managed:
                 value = catalog_report(value, database, "ready" if database else "setup_failed" if setup_error else "not_indexed")
             return _success(value)
@@ -563,9 +582,9 @@ def create_server(
 
 async def _serve(
     database: Path | None, managed: bool = False, extra_paths: Sequence[Path] = (),
-    prepare: Callable[[], Path] | None = None,
+    prepare: Callable[[], Path] | None = None, skipped: list[str] | None = None,
 ) -> None:
-    server = create_server(database, managed=managed, extra_paths=extra_paths, prepare=prepare)
+    server = create_server(database, managed=managed, extra_paths=extra_paths, prepare=prepare, skipped=skipped)
     async with stdio_server() as (read_stream, write_stream):
         incoming_send, incoming_receive = anyio.create_memory_object_stream[Any](0)
 
@@ -635,8 +654,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--extra-source requires an absolute path")
     try:
         database = Path(os.path.abspath(arguments.db)) if arguments.db else None
-        prepare = (lambda: prepare_catalog(arguments.source or (), arguments.git or ())) if managed else None
-        anyio.run(_serve, database, managed, arguments.extra_source, prepare)
+        skipped: list[str] = []
+        prepare = (lambda: prepare_catalog(arguments.source or (), arguments.git or (), skipped=skipped)) if managed else None
+        anyio.run(_serve, database, managed, arguments.extra_source, prepare, skipped)
     except Exception:
         print("internal_error", file=sys.stderr)
         return 1

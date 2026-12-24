@@ -374,5 +374,7 @@ REF must be refs/heads/NAME or refs/tags/NAME.""",
     warning = value.get("ranking", {}).get("warning") if arguments.command == "discover" else None
     if warning:
         print(f"Warning: {warning}", file=stderr)
+    for reason in value["skipped"] if arguments.command == "scan" else ():
+        print(f"Warning: skipped: {reason}", file=stderr)
     stdout.write(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n")
     return 0

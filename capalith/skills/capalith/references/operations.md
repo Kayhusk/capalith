@@ -118,6 +118,8 @@ Capalith returns IDs and stored data. The agent decides whether to use Capalith 
 
 ## Errors
 
+A `discover` answer with `skipped` still searched every other skill. The note names a skill that could not be indexed and why; `config_show` lists them all under `catalog.skipped_skills`. Tell the user if the missing skill matters to the task. Do not change the file yourself; after the owner fixes it, refresh with `index_skills` or reconnect.
+
 - `invalid_request`: reread the live operation schema and correct the input. Do not retry unchanged.
 - `stale_view`: restart the search or traversal without the old pagination fields if the task still needs the result set.
 - `stale_artifact`: the `artifact_id` and `content_digest` are no longer current. Use `discover` if the task needs the current version.

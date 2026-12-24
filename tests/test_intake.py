@@ -101,6 +101,73 @@ class IntakeTests(unittest.TestCase):
                 discover_bundle_roots(link)
             self.assertEqual(before, hash_bundle(bundle))
 
+    @unittest.skipIf(os.name == "nt", "POSIX links, modes and byte names")
+    def test_a_skill_that_cannot_be_read_whole_is_named_and_the_others_are_found(self) -> None:
+        def link(bundle: Path) -> str:
+            (bundle / "references/linked").symlink_to("data.bin")
+            return f"cannot use {bundle / 'references/linked'}: symbolic links are not supported"
+
+        def unreadable_file(bundle: Path) -> str:
+            (bundle / "references/data.bin").chmod(0)
+            self.addCleanup((bundle / "references/data.bin").chmod, 0o600)
+            return f"cannot use {bundle / 'references/data.bin'}: Permission denied"
+
+        def unreadable_folder(bundle: Path) -> str:
+            bundle.chmod(0)
+            self.addCleanup(bundle.chmod, 0o700)
+            return f"cannot use {bundle}: Permission denied"
+
+        for damage in (link, unreadable_file, unreadable_folder):
+            if damage is not link and os.geteuid() == 0:
+                continue           # root reads everything
+            with self.subTest(damage=damage.__name__):
+                directory = tempfile.TemporaryDirectory()
+                self.addCleanup(directory.cleanup)
+                root = Path(directory.name).resolve()
+                for name in ("alpha", "beta", "gamma"):
+                    make_skill(root / "skills/category", name)
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                source = store.add_local_source(root / "skills")
+                expected = damage(root / "skills/category/beta")
+                result = scan_local_source(store, source.id)
+                self.assertEqual(ScanResult(source.id, 2, 0, (expected,)), result)
+                self.assertEqual(["category/alpha", "category/gamma"], [item["bundle_path"] for item in store.list_artifacts()])
+
+    @unittest.skipUnless(os.name == "posix" and os.uname().sysname == "Linux", "a file name that is not UTF-8 needs Linux")
+    def test_a_loose_file_name_that_is_not_text_is_named_and_the_skills_are_found(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_skill(root / "skills", "alpha")
+            (root / "skills" / os.fsdecode(b"loose-\xff")).write_bytes(b"")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            result = scan_local_source(store, store.add_local_source(root / "skills").id)
+            self.assertEqual(1, result.observed)
+            self.assertEqual((f"cannot use {root / 'skills'}/loose-\\udcff: path is not valid UTF-8",), result.skipped)
+
+    def test_git_scan_names_a_skill_with_a_link_and_stores_the_others(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            for name in ("alpha", "beta"):
+                make_skill(work / "skills", name)
+            target = git("-C", work, "rev-parse", "HEAD:history.txt").stdout.strip().decode()
+            git("-C", work, "add", "skills")
+            git("-C", work, "update-index", "--add", "--cacheinfo", f"120000,{target},skills/beta/linked")
+            git("-C", work, "update-index", "--add", "--cacheinfo", f"120000,{target},skills/gamma/SKILL.md")
+            git("-C", work, "commit", "-m", "add skills")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            result, _revision = scan_git_source(store, source.id)
+            self.assertEqual(["skills/alpha"], [item["bundle_path"] for item in store.list_artifacts()])
+            self.assertEqual({
+                f"cannot use {path} in {remote.as_uri()}: symbolic links and submodules are not supported"
+                for path in ("skills/beta/linked", "skills/gamma/SKILL.md")
+            }, set(result.skipped))
+
     def test_git_scan_preserves_committed_bytes_modes_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)

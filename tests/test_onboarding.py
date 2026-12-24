@@ -3,6 +3,7 @@ from __future__ import annotations
 from tests.helpers import isolated_environment
 
 from capalith import filesystem as fcntl
+import errno
 import os
 import subprocess
 import sys
@@ -506,18 +507,47 @@ class OnboardingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             selected = root / "selected"
-            bundle = make_skill(selected)
+            make_skill(selected)
             with patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}):
                 database = prepare_catalog([selected])
                 before = database.read_bytes()
-                unsafe = bundle / "references" / "escape"
-                unsafe.symlink_to(root / "outside")
-                with self.assertRaises(BundleEntryError):
+                shortage = OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+                with patch("capalith.identity._hash_file", side_effect=shortage), self.assertRaises(BundleEntryError):
                     prepare_catalog([selected])
                 self.assertEqual(before, database.read_bytes())
-                unsafe.unlink()
                 self.assertEqual(database, prepare_catalog([selected]))
                 self.assertEqual(1, len(Store(database, read_only=True).list_sources()))
+
+    def test_search_finds_the_other_skills_and_names_the_one_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "skills"
+            make_skill(source, "kept-skill")
+            bundle = make_skill(source, "linked-skill")
+            (bundle / "references/linked").symlink_to(bundle / "SKILL.md")
+            reason = f"cannot use {bundle / 'references/linked'}: symbolic links are not supported"
+            homes = {host: str(root / host) for host in ("hermes", "claude", "codex")}
+
+            async def exercise() -> None:
+                for extra, arguments in ((["--source", str(source)], {}),
+                                         ([], {"source_paths": [str(source)], "host_homes": homes})):
+                    with self.subTest(mode=extra or "automatic"):
+                        parameters = StdioServerParameters(
+                            command=sys.executable, args=["-m", "capalith.mcp_server", *extra],
+                            env={**os.environ, "XDG_DATA_HOME": str(root / "data")},
+                        )
+                        async with stdio_client(parameters) as streams:
+                            async with ClientSession(*streams) as session:
+                                await session.initialize()
+                                found = await session.call_tool("discover", {"query": "kept-skill", **arguments})
+                                self.assertFalse(found.is_error, found.content)
+                                content = found.structured_content
+                                self.assertEqual("kept-skill", content["candidates"][0]["name"])
+                                self.assertEqual(f"Skipped while indexing: {reason}", content["skipped"])
+                                self.assertTrue(found.content[0].text.endswith(content["skipped"]))
+                                report = await session.call_tool("config_show", {})
+                                self.assertEqual([reason], report.structured_content["catalog"]["skipped_skills"])
+            anyio.run(exercise)
 
     def test_simultaneous_connections_share_registration_and_priority(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

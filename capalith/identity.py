@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from capalith.textsafe import visible
+
 ARTIFACT_ID_DOMAIN = b"capalith-artifact-v1\0"
 BUNDLE_DIGEST_DOMAIN = b"capalith-bundle-v1\0"
 _CHUNK_SIZE = 1024 * 1024
@@ -53,6 +55,10 @@ def _entry_error(path: Path, reason: str) -> BundleEntryError:
     return BundleEntryError(f"cannot use {path!s}: {reason}")
 
 
+def _unreadable(path: Path, error: OSError) -> BundleEntryError:
+    return _entry_error(path, error.strerror or "it could not be read")
+
+
 def _metadata(file_stat: os.stat_result) -> _Metadata:
     return (
         file_stat.st_dev,
@@ -76,8 +82,9 @@ def _require_directory(path: Path, file_stat: os.stat_result) -> None:
 
 
 def _list_directory(
-    path: Path, descriptor: int
+    path: Path, descriptor: int, skipped: list[str] | None = None
 ) -> list[tuple[str, bytes, os.stat_result]]:
+    """The entries of a held folder. A name that is not UTF-8 raises, or is noted in `skipped` when a list is given."""
     entries: list[tuple[str, bytes, os.stat_result]] = []
     for name in fs.listdir(descriptor):
         if name == ".git":     # a clone's own records (a folder, or a file in a worktree), never part of a skill
@@ -85,8 +92,15 @@ def _list_directory(
         try:
             encoded_name = name.encode("utf-8")
         except UnicodeEncodeError as error:
-            raise _entry_error(path / name, "path is not valid UTF-8") from error
-        entry_stat = fs.stat(name, dir_fd=descriptor, follow_symlinks=False)
+            refusal = _entry_error(path / name, "path is not valid UTF-8")
+            if skipped is None:
+                raise refusal from error
+            skipped.append(visible(refusal))
+            continue
+        try:
+            entry_stat = fs.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        except OSError as error:
+            raise _unreadable(path / name, error) from error
         entries.append((name, encoded_name, entry_stat))
     entries.sort(key=lambda item: item[1])
     return entries
@@ -125,9 +139,12 @@ def _collect_files(
             if fs.is_link(entry_stat):
                 raise _entry_error(entry_path, "symbolic links are not supported")
             if stat.S_ISDIR(entry_stat.st_mode):
-                child_descriptor = fs.open(
-                    name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor
-                )
+                try:
+                    child_descriptor = fs.open(
+                        name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor
+                    )
+                except OSError as error:
+                    raise _unreadable(entry_path, error) from error
                 directory_descriptors.append(child_descriptor)
                 child_stat = os.fstat(child_descriptor)
                 _require_directory(entry_path, child_stat)
@@ -171,7 +188,10 @@ def _hash_file(
     bundle_hash: Any,
     executable_paths: frozenset[str] | None = None,
 ) -> FileRecord:
-    descriptor = fs.open(name, _FILE_OPEN_FLAGS, dir_fd=parent_descriptor)
+    try:
+        descriptor = fs.open(name, _FILE_OPEN_FLAGS, dir_fd=parent_descriptor)
+    except OSError as error:
+        raise _unreadable(path, error) from error
     try:
         before = os.fstat(descriptor)
         _require_regular(path, before)

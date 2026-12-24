@@ -125,8 +125,12 @@ def discover_sources(
 @settings_operation
 def prepare_catalog(
     roots: Sequence[Path] = (), git_sources: Sequence[Sequence[str]] = (),
+    *, skipped: list[str] | None = None,
 ) -> Path:
-    """Prepare only explicitly selected sources before serving read-only calls."""
+    """Prepare only explicitly selected sources before serving read-only calls.
+
+    `skipped`, when given, receives one line per skill left out: its path and why.
+    """
     configured = load_settings()["storage"]["data_dir"]
     if configured:
         catalogs = Path(configured).expanduser()
@@ -183,11 +187,13 @@ def prepare_catalog(
             source = registered.get((kind, locator, requested_ref))
             if kind == "local":
                 source = source or store.add_local_source(Path(locator))
-                scan_local_source(store, source.id)
+                result = scan_local_source(store, source.id)
             else:
                 assert requested_ref is not None
                 source = source or store.add_git_source(locator, requested_ref)
-                scan_git_source(store, source.id)
+                result, _revision = scan_git_source(store, source.id)
+            if skipped is not None:
+                skipped.extend(result.skipped)
     finally:
         os.close(descriptor)
     return database
