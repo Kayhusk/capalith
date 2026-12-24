@@ -4,6 +4,7 @@ from tests.helpers import isolated_environment
 
 from capalith import filesystem as fcntl
 import errno
+import json
 import os
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from mcp_types import TextResourceContents
 from capalith.identity import BundleEntryError, hash_bundle
 from capalith.onboarding import prepare_catalog
 from capalith.store import Store, StoreError
+from capalith.textsafe import visible
 from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill, open_descriptors, skipped_line
 from tests.test_intake import git, make_git_remote
 
@@ -32,7 +34,7 @@ async def managed_call(args, environment, name="discover", arguments=None):
     async with stdio_client(parameters) as streams:
         async with ClientSession(*streams) as session:
             await session.initialize()
-            return await session.call_tool(name, arguments or {"query": "onboarding"})
+            return await session.call_tool(name, {"query": "onboarding"} if arguments is None else arguments)
 
 
 class OnboardingTests(unittest.TestCase):
@@ -667,6 +669,71 @@ class OnboardingTests(unittest.TestCase):
                     self.assertFalse(result.is_error, result.content)
                     self.assertEqual("exact", result.structured_content["status"])
                     self.assertEqual(skipped_line(named, "Permission denied"), result.structured_content.get("skipped"))
+
+    @unittest.skipUnless(sys.platform == "linux", "a folder name that is not UTF-8 needs Linux")
+    def test_a_folder_whose_name_is_not_text_is_named_and_the_other_skills_are_found(self) -> None:
+        reason = "its real path is not valid UTF-8"
+        for selection in ("project", "project folder itself", "project path", "host", "source", "extra"):
+            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                home, project = root / "home", root / ("project-\udcff" if selection == "project path" else "project")
+                (project / ".git").mkdir(parents=True)
+                make_skill(home / ".claude/skills", "kept-skill")
+                skills = {"project": project / ".claude/skills", "host": home / ".claude/skills"}.get(selection, root / "skills")
+                if selection == "project folder itself":
+                    make_skill(project / "shared-\udcff", "odd-skill")
+                    named = project / ".claude/skills"
+                    named.parent.mkdir()
+                    named.symlink_to(project / "shared-\udcff", target_is_directory=True)
+                elif selection == "project path":
+                    named = project / ".claude/skills"
+                    make_skill(named, "odd-skill")
+                else:
+                    make_skill(project / "shared-\udcff", "odd-skill")
+                    if selection != "host":
+                        make_skill(skills, "kept-skill")
+                    named = skills / "shared"
+                    named.symlink_to(project / "shared-\udcff", target_is_directory=True)
+                arguments = {"source": ["--source", str(skills)], "extra": ["--extra-source", str(skills)]}.get(selection, [])
+                environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(home), "XDG_DATA_HOME": str(root / "data"),
+                                                    "CLAUDE_PROJECT_DIR": str(project)})
+                result = anyio.run(managed_call, arguments, environment, "discover", {"query": "kept-skill"})
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual("exact", result.structured_content["status"])
+                self.assertEqual(skipped_line(named, reason), result.structured_content.get("skipped"))
+                if not arguments:           # the same report as config_show, once the catalog is there
+                    report = anyio.run(managed_call, [], environment, "index_skills", {})
+                    self.assertEqual([f"cannot use {visible(named)}: {reason}"], report.structured_content["catalog"]["skipped_skills"])
+
+    @unittest.skipUnless(sys.platform == "linux", "a folder name that is not UTF-8 needs Linux")
+    def test_the_source_report_of_a_project_whose_name_is_not_text_can_be_sent(self) -> None:
+        from capalith.onboarding import discover_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project = root / "project-\udcff"
+            make_skill(project / ".claude/skills", "odd-skill")
+            (project / ".git").mkdir()
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root / "home")})):
+                found = discover_sources(project)
+            json.dumps(found, ensure_ascii=False).encode("utf-8")
+            self.assertEqual(f"{root}/project-\\udcff", found["workspace"])
+            self.assertIn(f"{root}/project-\\udcff/.claude/skills", found["searched"])
+            self.assertEqual([f"folder_skipped: cannot use {root}/project-\\udcff/.claude/skills: its real path is not valid UTF-8"],
+                             found["warnings"])
+
+    @unittest.skipUnless(sys.platform == "linux", "a folder name that is not UTF-8 needs Linux")
+    def test_an_added_folder_whose_name_is_not_text_still_stops_the_setup(self) -> None:
+        from capalith.onboarding import discover_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            added = root / "added-\udcff"
+            make_skill(added, "added-skill")
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root / "home")})):
+                skipped = []
+                found = discover_sources(root, extra_paths=[added], skipped=skipped)
+            self.assertEqual((["source_unavailable:extra"], [], []), (found["warnings"], found["sources"], skipped))
 
     @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
     def test_an_added_folder_that_cannot_be_read_still_stops_the_setup(self) -> None:

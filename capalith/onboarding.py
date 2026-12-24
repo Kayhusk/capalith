@@ -10,6 +10,7 @@ from typing import Sequence
 
 import yaml
 
+from capalith.identity import BundleEntryError, _entry_error
 from capalith.intake import _skip_reason, scan_git_source, scan_local_source
 from capalith.store import LinkInPath, Store, StoreError, StoreLinkRefused, open_or_create
 from capalith.settings import load_settings, settings_operation
@@ -19,12 +20,22 @@ PROJECT_LINK_SKIPPED = "project_link_skipped"
 FOLDER_SKIPPED = "folder_skipped"
 
 
+def _reported(path: Path) -> str:
+    """The path as a tool answer can carry it: bytes of a name that are not UTF-8 show as code points."""
+    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _is_within(path: Path, folders: Sequence[Path]) -> bool:
     return any(path.is_relative_to(folder) for folder in folders)
 
 
-def _require_readable(folder: Path) -> None:
-    """Raise the system's own error when a folder cannot be listed, or can be listed but not entered."""
+def _require_usable(folder: Path) -> None:
+    """Raise when the catalog cannot store the folder's real path, or, with the system's own error, when the folder
+    cannot be listed, or can be listed but not entered."""
+    try:
+        os.path.realpath(folder).encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise _entry_error(folder, "its real path is not valid UTF-8") from error
     with os.scandir(folder) as entries:
         for entry in entries:
             entry.stat(follow_symlinks=False)
@@ -35,7 +46,7 @@ def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path
     """A skill folder and the folders its category and skill links lead to, never links inside a bundle.
 
     With `allowed`, a link that leads outside those folders is noted in `refused` and not followed. A link to a folder
-    that cannot be read is noted in `unreadable`, with the reason. Intake still owns no-follow observation and rejects
+    that cannot be used is noted in `unreadable`, with the reason. Intake still owns no-follow observation and rejects
     bundle links; it names an unreadable folder that is not a link.
     """
     roots = [root]
@@ -57,8 +68,8 @@ def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path
         dirs[:] = [name for name in names if name not in outside]
         for name in [name for name in dirs if os.path.islink(path / name)]:       # False, not an error, where it cannot look
             try:
-                _require_readable(path / name)
-            except OSError as error:
+                _require_usable(path / name)
+            except (OSError, BundleEntryError) as error:
                 unreadable.append(_skip_reason(path / name, error))
                 dirs.remove(name)
     return roots
@@ -175,8 +186,8 @@ def discover_sources(
                 refused.append(supplied)
             else:
                 try:
-                    _require_readable(root)
-                except OSError as error:
+                    _require_usable(supplied)
+                except (OSError, BundleEntryError) as error:
                     if origin == "extra":
                         raise                  # the user asked for this folder: setup stops
                     left_out.add((FOLDER_SKIPPED, _skip_reason(supplied, error)))
@@ -191,7 +202,7 @@ def discover_sources(
             if origin == "extra":
                 warnings.append("source_unavailable:extra")
             continue
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, BundleEntryError):
             warnings.append(f"source_unavailable:{origin}")
     sources: dict[Path, dict[str, object]] = {}
     for position, (_, origin) in enumerate(candidates):
@@ -205,8 +216,8 @@ def discover_sources(
     if skipped is not None:
         skipped.extend(line for _, line in sorted(left_out))
     return {"sources": list(sources.values()), "warnings": sorted(set(warnings)),
-            "searched": list(dict.fromkeys(str(path) for path, _ in candidates)),
-            "workspace": str(current), "host_homes": {host: str(path) for host, path in homes.items()},
+            "searched": list(dict.fromkeys(_reported(path) for path, _ in candidates)),
+            "workspace": _reported(current), "host_homes": {host: _reported(path) for host, path in homes.items()},
             "scope": "host_directories_not_active_host_inventory"}
 
 
