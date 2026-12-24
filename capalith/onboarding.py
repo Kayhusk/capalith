@@ -48,6 +48,31 @@ def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path
     return roots
 
 
+def with_linked_roots(roots: Sequence[Path]) -> list[Path]:
+    """Folders the user configured, each followed by the folders its category and skill links lead to."""
+    selected: list[Path] = []
+    for root in roots:
+        selected.append(root)
+        try:
+            selected.extend(_linked_roots(root.expanduser().resolve(strict=True), None, [])[1:])
+        except (OSError, RuntimeError):
+            continue               # preparation checks the folder itself and reports what is wrong with it
+    return selected
+
+
+def links_left_out(roots: Sequence[Path]) -> list[str]:
+    """One line per category or skill link that leads outside the folders an agent chose: those are not followed."""
+    refused: list[Path] = []
+    allowed = [root.resolve() for root in roots]
+    for root in allowed:
+        try:
+            _linked_roots(root, allowed, refused)
+        except (OSError, RuntimeError):
+            continue
+    return [f"cannot use {visible(link)}: it links outside the folders in source_paths; add its target there to search it"
+            for link in refused]
+
+
 @settings_operation
 def discover_sources(
     workspace: Path | None = None, host_homes: dict[str, Path] | None = None,

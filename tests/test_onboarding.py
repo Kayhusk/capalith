@@ -582,6 +582,28 @@ class OnboardingTests(unittest.TestCase):
                                 self.assertEqual([reason], report.structured_content["catalog"]["skipped_skills"])
             anyio.run(exercise)
 
+    def test_source_option_follows_skill_links_and_source_paths_names_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "skills"
+            make_skill(source, "real-skill")
+            linked = make_skill(root / "elsewhere", "linked-skill")
+            (source / "linked-skill").symlink_to(linked, target_is_directory=True)
+            environment = {**os.environ, "XDG_DATA_HOME": str(root / "data")}
+            query = {"query": "linked-skill"}
+            for arguments, selection in ((["--source", str(source)], {}),
+                                         ([], {"source_paths": [str(source), str(linked.parent)]})):
+                with self.subTest(arguments=arguments, selection=selection):
+                    result = anyio.run(managed_call, arguments, environment, "discover", {**query, **selection})
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual("exact", result.structured_content["status"], result.content)
+                    self.assertEqual(str(linked / "SKILL.md"), result.structured_content["candidates"][0]["read"])
+                    self.assertNotIn("skipped", result.structured_content)
+            result = anyio.run(managed_call, [], environment, "discover", {**query, "source_paths": [str(source)]})
+            self.assertNotEqual("exact", result.structured_content["status"])
+            self.assertEqual(f"Skipped while indexing: cannot use {source / 'linked-skill'}: it links outside the folders in "
+                             "source_paths; add its target there to search it", result.structured_content["skipped"])
+
     def test_simultaneous_connections_share_registration_and_priority(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

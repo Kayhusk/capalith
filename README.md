@@ -279,7 +279,7 @@ A server that has not searched for five minutes drops the search model from memo
 
 ### Select the host's actual skill roots
 
-A fixed `--source` list searches only those roots. A catalog with no invalid or missing entries can still omit skills that the host exposes elsewhere, including a managed seat's projected skill directory. Catalog coverage counts describe the selected sources, not the host's active loadout.
+A fixed `--source` list searches only those roots and the folders that category or skill links inside them lead to. `source_paths`, which an agent can set, does not follow links that lead outside its folders; the search answer names them instead. The CLI's `source add-local` ignores such links. A catalog with no invalid or missing entries can still omit skills that the host exposes elsewhere, including a managed seat's projected skill directory. Catalog coverage counts describe the selected sources, not the host's active loadout.
 
 When the host supplies exact authorized roots, pass them as `source_paths` to default-mode `discover` or `index_skills`, in precedence order. To retain selected shared roots, include those after the host root in the same explicit list. Capalith prepares a separate catalog for the selection; it does not require a copied skill tree or an edit to an existing catalog's registrations. Explicit `--source` connections instead require their owner to select the intended roots at startup; they reject per-search source changes.
 

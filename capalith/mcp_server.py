@@ -25,7 +25,7 @@ from capalith import __version__
 from capalith.catalog import CatalogError
 from capalith import answer, usage
 from capalith.cli import _configuration_report
-from capalith.onboarding import PROJECT_LINK_SKIPPED, discover_sources, prepare_catalog
+from capalith.onboarding import PROJECT_LINK_SKIPPED, discover_sources, links_left_out, prepare_catalog, with_linked_roots
 from capalith.store import Store, StoreError, StoreDirectoryUntrusted, StoreLinkRefused, StoreSchemaNewer
 from capalith.settings import SettingsError, defaults, load_settings, settings_snapshot
 from capalith.textsafe import visible
@@ -503,6 +503,9 @@ def create_server(
                                 discovered = discovery["sources"]
                                 assert isinstance(discovered, list)
                                 roots = [Path(s["path"]) for s in discovered]
+                            else:
+                                chosen = roots
+                                skipped.extend(await run_sync(lambda: links_left_out(chosen)))
                             if not roots:
                                 return _failure(_no_sources_text(searched))
                             database = await run_sync(lambda: prepare_catalog(roots, skipped=skipped))
@@ -660,7 +663,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         database = Path(os.path.abspath(arguments.db)) if arguments.db else None
         skipped: list[str] = []
-        prepare = (lambda: prepare_catalog(arguments.source or (), arguments.git or (), skipped=skipped)) if managed else None
+        prepare = (lambda: prepare_catalog(with_linked_roots(arguments.source or ()), arguments.git or (), skipped=skipped)) if managed else None
         anyio.run(_serve, database, managed, arguments.extra_source, prepare, skipped)
     except Exception:
         print("internal_error", file=sys.stderr)
