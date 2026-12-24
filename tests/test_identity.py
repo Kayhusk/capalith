@@ -55,13 +55,15 @@ class IdentityTests(unittest.TestCase):
             (second_bundle / "references" / "data.bin").write_bytes(b"v2")
             self.assertNotEqual(first_manifest.digest, hash_bundle(second_bundle).digest)
 
-    def test_git_metadata_is_not_part_of_a_bundle(self) -> None:
+    def test_repository_records_are_not_part_of_a_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             bundle = make_skill(root / "skills")
             before = hash_bundle(bundle)
-            (bundle / ".git").mkdir()
-            (bundle / ".git/config").write_text("[remote]\n\turl = https://example.invalid/made-up-value-0000\n")
+            for name in (".git", ".hg", ".svn"):
+                (bundle / name).mkdir()
+                (bundle / name / "config").write_text("[remote]\n\turl = https://example.invalid/made-up-value-0000\n")
+                self.assertEqual(before, hash_bundle(bundle), name)
             (bundle / "references/.git").write_text("gitdir: made-up-value-0000\n")
             self.assertEqual(before, hash_bundle(bundle))
 

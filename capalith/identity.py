@@ -91,7 +91,7 @@ def _list_directory(
     """The entries of a held folder. A name that is not UTF-8 raises, or is noted in `skipped` when a list is given."""
     entries: list[tuple[str, bytes, os.stat_result]] = []
     for name in fs.listdir(descriptor):
-        if name == ".git":     # a clone's own records (a folder, or a file in a worktree), never part of a skill
+        if name in (".git", ".hg", ".svn"):     # a clone's own records (a folder, or a file in a worktree), never part of a skill
             continue
         try:
             encoded_name = name.encode("utf-8")
