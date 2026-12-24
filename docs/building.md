@@ -41,3 +41,11 @@ Record the candidate, tree, backend/interpreter/compression versions and full-wh
 Native contracts: [PyPA build, reproducible builds](https://build.pypa.io/en/stable/explanation/how-it-works.html#reproducible-builds) and [wheel's SOURCE_DATE_EPOCH implementation](https://github.com/pypa/wheel/blob/main/src/wheel/wheelfile.py).
 
 Hash contracts: [build-system requirements use dependency specifiers](https://packaging.python.org/en/latest/specifications/pyproject-toml/#declaring-build-system-dependencies-the-build-system-table); pip's `--hash` is a [requirements-file option](https://pip.pypa.io/en/stable/topics/secure-installs/#hash-checking-mode), not a version-specifier option in that list. A URL requirement can carry a hash fragment, but the build-only lock retains the ordinary version requirement for other installers.
+
+## Publishing the 0.3.0 beta
+
+`PACKAGE.md` is written for someone already reading the published PyPI package. Publish 0.3.0 only after the exact candidate's native checks, including the Mac README install and MCP check, have completed and the PyPI trusted publisher and review environment are ready. Use the existing release-file verification and trusted-publishing workflow; do not publish this prepared description or package by another route.
+
+Until then, both README install blocks retain the labelled, published 0.2.4 wheel. The stranger-install check executes that command literally, then replaces only the wheel operand for its separate candidate pass. Do not skip the public pass or point it at a file that has not been published.
+
+After the reviewed 0.3.0 files are published on GitHub and available on PyPI, update both README install blocks to `uv tool install --python 3.11 capalith` and remove the preparation wording. In that same follow-up, adapt the candidate-pass operand check to accept the package name, retain the literal public pass and verify the published installation. Update the README's platform results from the actual run, without removing the desktop and live-model limits. The owner still reviews and authorizes publication separately from building these files.

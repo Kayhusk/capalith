@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Prepare a public beta with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds no new settings or catalog format beyond 0.2.4; follow the earlier upgrade notes if you are coming from an older version.
+- Add checks that install the README's published wheel and the built candidate in separate clean homes, provision and verify the model, connect Claude Code, register Codex and search example skills through the installed server. They require no login or API key. Linux and Windows passed for the previous candidate; the Mac install check still needs a runner, and the beta candidate's native checks must complete before publication. Desktop installation and a model choosing a tool remain outside this proof.
+- Keep the README on the labelled, published 0.2.4 install until 0.3.0 is available. The package description is ready for its PyPI reader; the README switches to that command only after publication is verified.
+
 ## 0.2.4 (2026-12-20)
 
 - CLI input, hints and diagnostics use UTF-8 independently of the process locale, including Windows pipes. Unicode envelope reply markers and skill descriptions are preserved; malformed UTF-8 task input remains a redacted input diagnostic. Text-mode test subprocesses also select UTF-8 explicitly.

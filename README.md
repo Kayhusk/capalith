@@ -8,7 +8,7 @@
 
 **Capalith helps your coding agent find the right skill for a task.** It indexes the Agent Skills (folders with a `SKILL.md`) on your machine and answers over MCP with ranked matches and where to read them. Search runs locally; AI ranking is optional and off by default.
 
-It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software. Version 0.2.4 supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
+It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. The version you can install today is 0.2.4; 0.3.0 is being prepared as a public beta. Both target native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. The Mac installation check below still needs to complete before beta publication.
 
 Install the 0.2.4 GitHub pre-release wheel:
 
@@ -36,9 +36,9 @@ Capalith provides:
 
 Connect Capalith, then ask your agent to find a skill for a task. The server starts without a catalog or source arguments. The first search discovers supported skill directories, prepares the local catalog, and returns matches. No readiness call, database path, source IDs, separate scan command, or companion-guide installation is required. Capalith provides navigation; the agent decides when to use it and the host retains control of skill loading.
 
-Version 0.2.4 supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
+The published 0.2.4 release supports these native platforms with SQLite FTS5; the 0.3.0 beta candidate keeps the same platform targets. Git is needed only for Git sources.
 
-| Platform | Python | Automated checks |
+| Platform | Python | Configured automated checks |
 | --- | --- | --- |
 | Linux x86_64 | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 | macOS arm64, Apple silicon | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
@@ -46,9 +46,17 @@ Version 0.2.4 supports these native platforms with SQLite FTS5. Git is needed on
 
 The [CI matrix](https://github.com/Kayhusk/capalith/actions/workflows/ci.yml) runs the checks above on pushes to `main` and on every pull request. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. These checks do not establish a person completing installation, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
 
-The `README install and MCP` jobs additionally run the marked commands below outside the checkout, in clean homes on Linux, macOS and Windows with Python 3.11. One pass installs the public README wheel literally; another changes only its wheel operand to the candidate built by CI. Each provisions and verifies the model, checks Claude Code's real stdio connection and Codex's registration, then searches three example skills through the installed server's MCP protocol. These checks need no account or API key. They do not prove a model choosing a tool, a desktop application's PATH, macOS Gatekeeper, Windows SmartScreen, or a person completing installation.
+The `README install and MCP` jobs additionally run the marked commands below outside the checkout, in clean homes on Linux, macOS and Windows with Python 3.11. One pass installs the public 0.2.4 README wheel literally; another changes only its wheel operand to the 0.3.0 candidate built by CI. Each provisions and verifies the model, checks Claude Code's real stdio connection and Codex's registration, then searches three example skills through the installed server's MCP protocol. The check has passed on Linux and Windows for the previous candidate. The Mac README install and connection check has not completed because no runner was available; 0.3.0's native results are still pending. Beta publication waits for those checks. They need no account or API key and do not prove a model choosing a tool, a desktop application's PATH, macOS Gatekeeper, Windows SmartScreen, or a person completing installation.
 
 Version 0.2.4 includes the native platform support above. Install its wheel from the [GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.4); PyPI publication is pending, so installing by package name is not available yet. The earlier [0.2.2 pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2) predates the native Windows port; its README describes that version. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
+
+### Versions and upgrades
+
+Starting with 0.3.0, a minor release (0.4.0, 0.5.0 and so on) may require settings changes, a catalog migration or a re-index.
+Any such change will include upgrade instructions in the changelog, including backup and shared-client steps where needed.
+Patch releases (0.3.1, 0.3.2 and so on) will keep existing settings and catalogs compatible, without a required migration or re-index.
+
+This policy starts with the beta. Earlier releases used patch numbers for some upgrade steps: 0.2.1 upgraded the catalog format, 0.2.2 and 0.2.3 added settings that older readers reject, and 0.2.4 changed the semantic index fingerprint. Read those releases' [upgrade notes](CHANGELOG.md) when coming from 0.1.3 through 0.2.4. The 0.3.0 preparation adds no settings or catalog-format change beyond 0.2.4.
 
 <a id="optional-task-arrival-suggestions-unreleased"></a>
 
@@ -111,7 +119,7 @@ See the [event and correlation contract](docs/outcomes.md) for exact fields, rev
 
 ### Full installation
 
-Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the GitHub pre-release wheel; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
+Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the published 0.2.4 GitHub pre-release wheel while 0.3.0 is being prepared; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
 
 The earlier Linux installation measurement used about 300 MB of disk, plus about 100 MB when uv also installed Python: the program and libraries took 236 MB, the default model about 67 MB, and uv's Python 3.11 about 96 MB. Windows and macOS installation sizes and times have not been measured.
 

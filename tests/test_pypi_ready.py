@@ -25,7 +25,7 @@ from tools import check_pypi_files
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "io.github.Kayhusk/capalith"    # the GitHub login's own letter case: the registry compares it exactly (registry issue 689)
 EXPECTED_CLASSIFIERS = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
