@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,7 +18,7 @@ import anyio
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 from capalith import answer
-from capalith.intake import scan_git_source
+from capalith.intake import scan_git_source, scan_local_source
 from capalith.store import Store
 from capalith.settings import SettingsError, _validate_answer, defaults
 
@@ -250,6 +251,53 @@ class ShapeTests(unittest.TestCase):
         self.assertTrue(shaped["_text"].startswith("no_match: No skill in the catalog fits this task."))
         self.assertEqual([], shaped["candidates"])
 
+    def test_a_missing_search_model_is_named_with_the_way_to_get_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "skills/deck-polish").mkdir(parents=True)
+            (root / "skills/deck-polish/SKILL.md").write_text(
+                "---\nname: deck-polish\ndescription: Improve the look of presentation decks.\n---\n# Decks\n")
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
+                                                "XDG_CACHE_HOME": str(root / "cache")})
+            with patch.dict(os.environ, environment, clear=True):
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                scan_local_source(store, store.add_local_source(root / "skills").id)
+                record = store.discover("make my slides prettier")
+                self.assertEqual(("unavailable", "model_not_installed", "capalith-model provision"),
+                                 tuple(record["semantic"][key] for key in ("status", "reason", "action")))
+                shaped = answer.shape(store, record, "short")
+                self.assertEqual("no_match", shaped["status"])
+                self.assertNotIn("No skill in the catalog fits", shaped["_text"])
+                self.assertIn("the search model is not installed", shaped["message"])
+                self.assertIn("capalith-model provision", shaped["_text"])
+                listed = answer.shape(store, store.discover("presentation help"), "short")
+                self.assertEqual("deck-polish", listed["candidates"][0]["name"])
+                self.assertIn("capalith-model provision", listed["_text"].splitlines()[-1])
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_a_model_folder_that_cannot_be_read_leaves_word_search_working(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "skills/deck-polish").mkdir(parents=True)
+            (root / "skills/deck-polish/SKILL.md").write_text(
+                "---\nname: deck-polish\ndescription: Improve the look of presentation decks.\n---\n# Decks\n")
+            closed = root / "closed"
+            closed.mkdir()
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
+                                                "CAPALITH_SEMANTIC_MODEL": str(closed / "model")})
+            with patch.dict(os.environ, environment, clear=True):
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                scan_local_source(store, store.add_local_source(root / "skills").id)
+                closed.chmod(0)
+                try:
+                    record = store.discover("presentation help")
+                finally:
+                    closed.chmod(0o700)
+                self.assertEqual(["deck-polish"], [found["name"] for found in record["candidates"]])
+                self.assertNotEqual("model_not_installed", record["semantic"]["reason"])   # it may be there: nobody could look
+
     def test_a_body_only_hit_is_weak_with_its_reason_and_still_listed(self):
         body_only = candidate("design-taste", name_hits=0, description_hits=0)
         shaped = answer.shape(FakeStore([]), result([body_only], semantic="no_match"), "short")
@@ -291,6 +339,76 @@ class ShapeTests(unittest.TestCase):
         page = [redirector, candidate("animate", similarity=0.5)]
         both = answer.shape(FakeStore([]), result(page, query="tune easing of a modal"), "short")
         self.assertEqual("for choosing easing or duration use animate", both["candidates"][0]["instead"])
+
+    def test_following_hints_takes_a_fixed_number_of_lookups(self):
+        limit = CONFIG["max_redirect_lookups"]
+        page = [candidate(name, similarity=0.8, words=("easing",),
+                          description=" ".join(f"For easing use {name}-{number}." for number in range(3000)))
+                for name in ("first", "second", "third")]
+        store = FakeStore([])
+        shaped = answer.shape(store, result(page, query="tune easing"), "short")
+        # the skills take turns, so a long list in one does not use up the lookups of the next
+        self.assertEqual([(f"{name}-{number}", None) for number in range(limit) for name in ("first", "second", "third")][:limit],
+                         store.asked)
+        self.assertEqual(["first", "second", "third"], [entry["name"] for entry in shaped["candidates"]])
+        usual = candidate("usual", similarity=0.7, words=("easing",), description="Moves things. For easing use animate.")
+        store = FakeStore([], {"animate": candidate("animate", description="Build an animation.")})
+        shaped = answer.shape(store, result([page[0], usual], query="tune easing"), "short")
+        self.assertEqual(limit, len(store.asked))
+        self.assertEqual(["first", "usual", "animate"], [entry["name"] for entry in shaped["candidates"]])
+        self.assertEqual("for easing use animate", shaped["candidates"][1]["instead"])
+        # a name already on the page takes no lookup, so it is still shown when none are left
+        page[1]["description"] += " For easing use third."
+        with patch.object(answer, "load_settings", return_value={"answer": {**CONFIG, "max_redirect_lookups": 0}}):
+            store = FakeStore([])
+            shaped = answer.shape(store, result(page, query="tune easing"), "short")
+        self.assertEqual([], store.asked)
+        self.assertEqual("for easing use third", shaped["candidates"][1]["instead"])
+
+    def test_a_hint_that_cannot_be_a_skill_name_is_not_looked_up(self):
+        longest = "a" * 64
+        page = [candidate("animation-performance", similarity=0.8, words=("easing",), description=" ".join(
+            f"For easing use {target}." for target in ("a" * 65, "-".join(["word"] * 30000), "Animate", longest, "animate")))]
+        store = FakeStore([], {"animate": candidate("animate", description="Build an animation.")})
+        shaped = answer.shape(store, result(page, query="tune easing"), "short")
+        self.assertEqual([(longest, None), ("animate", None)], store.asked)
+        self.assertEqual("for easing use animate", shaped["candidates"][0]["instead"])
+
+    def test_a_search_of_a_real_catalog_runs_once_more_per_followed_hint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            hints = " ".join(f"For lamp repair use {name}." for name in ("switch-repair", *(f"part-{n}" for n in range(200))))
+            for name, description in (("lamp-repair", hints), ("switch-repair", "Mend a switch.")):
+                (root / "skills" / name).mkdir(parents=True)
+                (root / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\n# Lamps\n")
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}), clear=True):
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                scan_local_source(store, store.add_local_source(root / "skills").id)
+                with patch.object(Store, "_discover_local", autospec=True, side_effect=Store._discover_local) as searches:
+                    shaped = answer.shape(store, store.discover("lamp", limit=1), "short")
+            self.assertEqual(1 + CONFIG["max_redirect_lookups"], searches.call_count)
+            self.assertEqual([("lamp-repair", None), ("switch-repair", "redirect")],
+                             [(entry["name"], entry.get("via")) for entry in shaped["candidates"]])
+            self.assertEqual("for lamp repair use switch-repair", shaped["candidates"][0]["instead"])
+
+    def test_a_description_with_wide_spacing_is_read_promptly(self):
+        for gap in (" " * 3000, "\n" * 3000, " ," * 1500):
+            redirector = candidate("form-filler", words=("form",), description=f"Fills a form for{gap}people.")
+            with self.subTest(gap=gap[:2]):
+                started = time.perf_counter()
+                self.assertEqual([], answer._redirects(redirector, {"form"}, CONFIG))
+                self.assertEqual([], answer._REDIRECT.findall(redirector["description"]))
+                self.assertLess(time.perf_counter() - started, 1.0)
+
+    def test_a_for_x_use_y_sentence_is_read_across_line_breaks_and_short_words(self):
+        for description, expected in (
+            ("For choosing\n    easing,\n    use   `animate`.", ("choosing easing", "animate")),
+            ("For CI, use pipelines.", ("CI,", "pipelines")),
+        ):
+            with self.subTest(description=description):
+                redirector = candidate("animation-performance", words=("easing",), description=description)
+                self.assertEqual([expected], answer._redirects(redirector, {"easing", "ci"}, CONFIG))
 
     def test_messages_cannot_reach_attributes_or_unknown_fields(self):
         for bad in ("{name.__class__}", "{other}", "{name!r}", "{name:>9}", "{0}", "{"):
@@ -496,7 +614,7 @@ class AnswerThroughMcpTests(unittest.TestCase):
 
                         nothing = await discover("quantum zebra marmalade")
                         self.assertEqual("no_match", nothing.structured_content["status"])
-                        self.assertIn("No skill in the catalog fits this task", nothing.content[0].text)
+                        self.assertIn("No skill matches these words. Word search only", nothing.content[0].text)   # no model in this home
 
                         config.parent.mkdir(mode=0o700, exist_ok=True)
                         config.write_text('[answer]\ndetail = "full"\n')

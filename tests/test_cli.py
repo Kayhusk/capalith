@@ -8,6 +8,7 @@ import os
 import sqlite3
 from contextlib import chdir, closing
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -434,6 +435,7 @@ class CliTests(unittest.TestCase):
                     "added": ["skills/cli-git", "skills/obsolete"],
                     "changed": [],
                     "absent": [],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
@@ -451,6 +453,7 @@ class CliTests(unittest.TestCase):
                     "added": [],
                     "changed": [],
                     "absent": [],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
@@ -500,6 +503,7 @@ class CliTests(unittest.TestCase):
                     "added": [],
                     "changed": [],
                     "absent": [],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
@@ -526,10 +530,33 @@ class CliTests(unittest.TestCase):
                     "added": ["skills/added"],
                     "changed": ["skills/cli-git"],
                     "absent": ["skills/obsolete"],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
             self.assertEqual(before_review, snapshot_database_state(database))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no per-process open-file limit to raise")
+    def test_a_scan_is_not_held_to_a_low_open_file_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            for number in range(120):
+                make_skill(temp / "skills", f"skill-{number}")
+            database = temp / "capalith.sqlite3"
+            source_id = succeed(self, database, "source", "add-local", temp / "skills")["source_id"]
+            program = (
+                "import resource, sys\n"
+                "_, hard = resource.getrlimit(resource.RLIMIT_NOFILE)\n"
+                "resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))\n"
+                "from capalith.cli import main\n"
+                "sys.exit(main(sys.argv[1:]))\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", program, "--db", str(database), "scan", source_id],
+                capture_output=True, text=True, check=False, timeout=120,
+            )
+            self.assertEqual((0, ""), (result.returncode, result.stderr))
+            self.assertEqual(120, json.loads(result.stdout)["observed"])
 
     def test_git_source_review_rejects_source_disabled_after_staging(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

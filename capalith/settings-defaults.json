@@ -200,6 +200,7 @@
     "ai_good_from": 0.9,
     "redirects": true,
     "max_redirects": 2,
+    "max_redirect_lookups": 5,
     "messages": {
       "exact": "Exact name.",
       "good": "Good match.",
@@ -217,6 +218,7 @@
       "weak_common": "the only words you share with it are common ones"
     },
     "max_chars": 1200,
+    "skipped_path_chars": 120,
     "refuse_below": 0.0,
     "good_from": 0.7
   },

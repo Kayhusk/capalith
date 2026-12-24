@@ -1,3 +1,4 @@
+import configparser
 import tomllib
 import unittest
 from pathlib import Path
@@ -20,6 +21,12 @@ class DistributionTests(unittest.TestCase):
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
             requirements.append(requirement)
         self.assertEqual(config["build-system"]["requires"], requirements)
+
+    def test_source_archive_entries_have_a_neutral_owner(self):
+        config = configparser.ConfigParser()
+        config.read(ROOT / "setup.cfg", encoding="utf-8")
+        self.assertTrue(config.has_section("sdist"))
+        self.assertEqual({"owner": "root", "group": "root"}, dict(config["sdist"]))
 
     def test_ranking_key_guidance_explains_organization_billing_and_visibility(self):
         guidance = (ROOT / "docs/ranking.md").read_text(encoding="utf-8")

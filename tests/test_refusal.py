@@ -179,7 +179,8 @@ class RefusalThroughTheStoreTests(unittest.TestCase):
             environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")})
             with patch.dict(os.environ, environment, clear=True), patch(
                 "capalith.semantic.embed_documents", side_effect=lambda texts: tuple(VECTOR for _ in texts)
-            ), patch("capalith.store._semantic_query_vector", return_value=VECTOR):
+            ), patch("capalith.semantic.model_missing", return_value=False), \
+                    patch("capalith.store._semantic_query_vector", return_value=VECTOR):
                 store = self.build(root)
                 self.assertIn("semantic", store.discover("pdf forms")["retrieval"]["method"])
                 write_settings(root, '[semantic]\nprofile = "arctic-embed-s"\n')

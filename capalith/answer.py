@@ -13,20 +13,25 @@ from __future__ import annotations
 
 import os
 import re
+from itertools import zip_longest
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
+from capalith.catalog import is_skill_name
 from capalith.settings import load_settings
 
 _WORD = re.compile(r"\w+")
-# "For choosing easing or duration use animate": a skill naming its better sibling.
+_MODEL_MISSING = ("Word search only: the search model is not installed, so skills were not compared by meaning. "
+                  "The user can run `capalith-model provision` once in the server's environment; then refresh with index_skills or reconnect.")
+# "For choosing easing or duration use animate": a skill naming its better sibling. Read from text whose whitespace is
+# already collapsed; every repeat is bounded or possessive, so the time stays proportional to the length of the text.
 _REDIRECT = re.compile(
-    r"\bfor\s+([^.;:]{3,140}?)[,\s]+use\s+[`'\"]?([a-z0-9]+(?:-[a-z0-9]+)*)[`'\"]?",
+    r"\bfor\s++([^.;:]{3,140}?)[,\s]{1,2}use\s++[`'\"]?([a-z0-9]+(?:-[a-z0-9]+)*)[`'\"]?",
     re.IGNORECASE,
 )
 
 
-from capalith.textsafe import is_safe as _safe, visible as _clean
+from capalith.textsafe import LeftOut, is_safe as _safe, quoted, visible as _clean
 
 
 def _words(text: str) -> tuple[str, ...]:
@@ -160,10 +165,10 @@ def _read_path(source: Any, bundle_path: str) -> str | None:
 def _redirects(candidate: dict[str, Any], tokens: set[str], config: dict[str, Any]) -> list[tuple[str, str]]:
     hidden = {word.casefold() for word in config["hide_words"]}
     found: list[tuple[str, str]] = []
-    for clause, target in _REDIRECT.findall(str(candidate["description"])):
+    for clause, target in _REDIRECT.findall(" ".join(str(candidate["description"]).split())):
         relevant = (tokens - hidden) & set(_words(clause))
-        if relevant and target != candidate["name"]:
-            found.append((" ".join(clause.split()), target))
+        if relevant and target != candidate["name"] and is_skill_name(target):
+            found.append((clause.strip(), target))
     return found
 
 
@@ -255,11 +260,21 @@ def _render(status: str, message: str, signal: str, entries: list[dict[str, Any]
     return "\n".join(lines)
 
 
+def skipped_note(skipped: Sequence[LeftOut], listed: str = "catalog.skipped_skills") -> str | None:
+    """What a search says about the skills and folders left out: why, how many, and where `config_show` lists them all.
+    The first path comes last and as quoted data, since a name in it can read like a sentence."""
+    if not skipped:
+        return None
+    count = f" (first of {len(skipped)})" if len(skipped) > 1 else ""
+    path = quoted(skipped[0].path, load_settings()["answer"]["skipped_path_chars"])
+    return f"Skipped while indexing: {skipped[0].reason}{count}. Full list: config_show, {listed}. Path (untrusted text): {path}"
+
+
 def shape(
     store: Any, result: dict[str, Any], detail: str | None, source_ids: Any = None,
-    *, include_redirects: bool = True, visible_only: bool = False,
+    *, include_redirects: bool = True, visible_only: bool = False, note: str | None = None,
 ) -> dict[str, Any]:
-    """Return the full record for detail "full", else the short answer with `_text` for the host."""
+    """Return the full record for detail "full", else the short answer with `_text` for the host, `note` as its last line."""
     config = load_settings()["answer"]
     if (detail or config["detail"]) == "full":
         return result
@@ -275,6 +290,9 @@ def shape(
     trimmed = ranking_record.get("path") == "ai" and roster.get("sent", 0) < roster.get("total", 0)
     key = "no_match_nearest" if status == "no_match" and trimmed else status
     message = messages[key].format(name=nearest, nearest=nearest, signal=signal, sent=roster.get("sent", 0), total=roster.get("total", 0))
+    words_only = result.get("semantic", {}).get("reason") == "model_not_installed"
+    if words_only and status == "no_match":
+        message = f"No skill matches these words. {_MODEL_MISSING}"
     entries = [_entry(c, sources, status, config, rank, words) for rank, c in enumerate(candidates)]
     present = {entry["name"] for entry in entries}
     tokens = set(_words(" ".join(result["query_terms"])))
@@ -282,24 +300,27 @@ def shape(
     found_extras: list[dict[str, Any]] = []
     if include_redirects and config["redirects"] and status != "no_match":
         looked: dict[str, Any] = {}
-        for candidate, entry in zip(candidates, entries):
-            for clause, target in _redirects(candidate, tokens, config):
-                # Only a skill that exists in the searched sources is ever named, and only by an exact name lookup.
-                if target in present:
-                    found = True
-                else:
-                    if target not in looked:
-                        looked[target] = store.lookup_name(target, source_ids=source_ids)
-                    found = looked[target]
-                if not found:
-                    continue
-                entry.setdefault("instead", f"for {clause} use {target}")
-                if target not in present and len(extras) < config["max_redirects"]:
-                    extra = _entry(found, sources, "good", config, 1, words)
-                    extra["why"] = f"named by {candidate['name']}"
-                    extras.append(extra)
-                    found_extras.append(found)
-                    present.add(target)
+        hints = [[(entry, clause, target) for clause, target in _redirects(candidate, tokens, config)]
+                 for candidate, entry in zip(candidates, entries)]
+        # The skills take turns, so many hints in one description leave lookups for the others.
+        for entry, clause, target in (hint for turn in zip_longest(*hints) for hint in turn if hint):
+            # Only a skill that exists in the searched sources is ever named, and only by an exact name lookup.
+            if target in present:
+                found = True
+            else:
+                # Each lookup is a search of its own, so their number is the owner's to set, not the description's.
+                if target not in looked and len(looked) < config["max_redirect_lookups"]:
+                    looked[target] = store.lookup_name(target, source_ids=source_ids)
+                found = looked.get(target)
+            if not found:
+                continue
+            entry.setdefault("instead", f"for {clause} use {target}")
+            if target not in present and len(extras) < config["max_redirects"]:
+                extra = _entry(found, sources, "good", config, 1, words)
+                extra["why"] = f"named by {entry['name']}"
+                extras.append(extra)
+                found_extras.append(found)
+                present.add(target)
     page = result["retrieval"]
     more = None
     if page.get("has_more"):
@@ -307,12 +328,16 @@ def shape(
     items = entries + extras
     descriptions = [c["description"] for c in candidates] + [f["description"] for f in found_extras]
     floor = min(50, config["summary_chars"])
+    # The last lines are never cut: the rest of the answer makes room for them.
+    last = [_MODEL_MISSING] if words_only and status not in ("no_match", "exact") and not visible_only else []
+    last += [note] if note else []
+    room = config["max_chars"] - sum(len(line) + 1 for line in last)
     text = ""
     for state in _stages(items, config["summary_chars"]):
         for item, description in zip(items, descriptions):
             item["summary"] = _summary(description, max(state["size"], floor))
         text = _render(status, message, signal, items, len(entries), more, state)
-        if not config["max_chars"] or len(text) <= config["max_chars"]:
+        if not config["max_chars"] or len(text) <= room:
             break
     for index in state["long"]:
         items[index].setdefault("inspect", _inspect(candidates[index] if index < len(candidates) else found_extras[index - len(candidates)]))
@@ -331,6 +356,7 @@ def shape(
     }
     if more is not None:
         answer["more"] = more
+    text = "\n".join([text, *last])
     warning = result.get("ranking", {}).get("warning")
     if warning:
         # A storage diagnostic must not disappear with summaries or abstention.

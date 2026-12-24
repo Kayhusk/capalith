@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from capalith import intake
 from capalith.identity import BundleEntryError, artifact_id, hash_bundle
 from capalith.intake import ScanResult, discover_bundle_roots, scan_git_source, scan_local_source
 from capalith.store import GitRevision, Store, StoreError
@@ -101,6 +102,138 @@ class IntakeTests(unittest.TestCase):
                 discover_bundle_roots(link)
             self.assertEqual(before, hash_bundle(bundle))
 
+    @unittest.skipIf(os.name == "nt", "POSIX links, modes and byte names")
+    def test_a_skill_that_cannot_be_read_whole_is_named_and_the_others_are_found(self) -> None:
+        def link(bundle: Path) -> str:
+            (bundle / "references/linked").symlink_to("data.bin")
+            return f"cannot use {bundle / 'references/linked'}: symbolic links are not supported"
+
+        def unreadable_file(bundle: Path) -> str:
+            (bundle / "references/data.bin").chmod(0)
+            self.addCleanup((bundle / "references/data.bin").chmod, 0o600)
+            return f"cannot use {bundle / 'references/data.bin'}: Permission denied"
+
+        def unreadable_folder(bundle: Path) -> str:
+            bundle.chmod(0)
+            self.addCleanup(bundle.chmod, 0o700)
+            return f"cannot use {bundle}: Permission denied"
+
+        for damage in (link, unreadable_file, unreadable_folder):
+            if damage is not link and os.geteuid() == 0:
+                continue           # root reads everything
+            with self.subTest(damage=damage.__name__):
+                directory = tempfile.TemporaryDirectory()
+                self.addCleanup(directory.cleanup)
+                root = Path(directory.name).resolve()
+                for name in ("alpha", "beta", "gamma"):
+                    make_skill(root / "skills/category", name)
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                source = store.add_local_source(root / "skills")
+                expected = damage(root / "skills/category/beta")
+                result = scan_local_source(store, source.id)
+                self.assertEqual(ScanResult(source.id, 2, 0, (expected,)), result)
+                self.assertEqual(["category/alpha", "category/gamma"], [item["bundle_path"] for item in store.list_artifacts()])
+
+    def test_escaped_emoji_in_a_description_is_read_and_a_broken_one_affects_only_its_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for name, description in (("plain", "Plain text."), ("emoji", r"Ship it \ud83d\ude80 fast"), ("broken", r"Half \ud83d only")):
+                bundle = make_skill(root / "skills", name)
+                (bundle / "SKILL.md").write_text(f'---\nname: {name}\ndescription: "{description}"\n---\n\n# Test\n', encoding="utf-8")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_local_source(root / "skills")
+            note = (f"cannot use {root / 'skills/broken/SKILL.md'}: "
+                    "the description holds a broken character escape; write the character itself")
+            self.assertEqual(ScanResult(source.id, 3, 0, (note,)), scan_local_source(store, source.id))
+            for name, description in (("plain", "Plain text."), ("emoji", "Ship it \N{ROCKET} fast")):
+                self.assertEqual(description, store.discover(name)["candidates"][0]["description"])
+            self.assertEqual([], store.discover("broken")["candidates"])
+            self.assertEqual(1, store.discover("plain")["coverage"]["invalid"]["count"])
+
+    @unittest.skipUnless(os.name == "posix" and os.uname().sysname == "Linux", "a file name that is not UTF-8 needs Linux")
+    def test_a_loose_file_name_that_is_not_text_is_named_and_the_skills_are_found(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_skill(root / "skills", "alpha")
+            (root / "skills" / os.fsdecode(b"loose-\xff")).write_bytes(b"")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            result = scan_local_source(store, store.add_local_source(root / "skills").id)
+            self.assertEqual(1, result.observed)
+            self.assertEqual((f"cannot use {root / 'skills'}/loose-\\udcff: path is not valid UTF-8",), result.skipped)
+
+    def test_git_scan_names_a_skill_with_a_link_and_stores_the_others(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            for name in ("alpha", "beta"):
+                make_skill(work / "skills", name)
+            target = git("-C", work, "rev-parse", "HEAD:history.txt").stdout.strip().decode()
+            git("-C", work, "add", "skills")
+            git("-C", work, "update-index", "--add", "--cacheinfo", f"120000,{target},skills/beta/linked")
+            git("-C", work, "update-index", "--add", "--cacheinfo", f"120000,{target},skills/gamma/SKILL.md")
+            git("-C", work, "commit", "-m", "add skills")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            result, _revision = scan_git_source(store, source.id)
+            self.assertEqual(["skills/alpha"], [item["bundle_path"] for item in store.list_artifacts()])
+            self.assertEqual({
+                f"cannot use {path} in {remote.as_uri()}: symbolic links and submodules are not supported"
+                for path in ("skills/beta/linked", "skills/gamma/SKILL.md")
+            }, set(result.skipped))
+
+    def test_git_review_tells_a_skill_left_out_from_one_that_is_gone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            for name in ("alpha", "beta", "gamma"):
+                make_skill(work / "skills", name)
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skills")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            scan_git_source(store, source.id)
+            target = git("-C", work, "rev-parse", "HEAD:history.txt").stdout.strip().decode()
+            git("-C", work, "update-index", "--add", "--cacheinfo", f"120000,{target},skills/beta/linked")
+            git("-C", work, "rm", "-r", "-q", "--cached", "skills/gamma")
+            git("-C", work, "commit", "-m", "link and remove")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            reason = f"cannot use skills/beta/linked in {remote.as_uri()}: symbolic links and submodules are not supported"
+            report = intake.review_git_source(store, source.id)
+            self.assertEqual(("skills/gamma",), report.absent)
+            self.assertEqual({"skills/beta": reason}, report.skipped)
+            self.assertFalse(report.current)
+            # Once scanned, the skill is still reported as left out, and nothing else is outstanding.
+            self.assertEqual((reason,), scan_git_source(store, source.id)[0].skipped)
+            report = intake.review_git_source(store, source.id)
+            self.assertEqual(((), {"skills/beta": reason}, True), (report.absent, report.skipped, report.current))
+
+    def test_git_scan_and_review_name_a_skill_with_invalid_front_matter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            make_skill(work / "skills", "alpha")
+            broken = make_skill(work / "skills", "beta") / "SKILL.md"
+            broken.write_text("---\nname: beta\ndescription: Use when: the user asks\n---\n")
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skills")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            reason = (f"cannot use skills/beta/SKILL.md in {remote.as_uri()}: "
+                      "line 3 has a colon inside the description; put the description in quotes")
+            self.assertEqual({"skills/beta": reason}, intake.review_git_source(store, source.id).skipped)
+            self.assertEqual((reason,), scan_git_source(store, source.id)[0].skipped)
+            report = intake.review_git_source(store, source.id)
+            self.assertEqual(((), {"skills/beta": reason}, True), (report.absent, report.skipped, report.current))
+
     def test_git_scan_preserves_committed_bytes_modes_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
@@ -158,6 +291,133 @@ class IntakeTests(unittest.TestCase):
             )
             self.assertTrue(files["bin/run.sh"]["executable"])
             self.assertEqual(commit, git("-C", remote, "rev-parse", "refs/heads/main").stdout.strip().decode())
+
+    def test_git_scan_works_with_a_git_that_cannot_format_tree_listings(self) -> None:
+        # Git before 2.36 (Ubuntu 22.04 has 2.34) ends `ls-tree --format` with a usage error.
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            make_skill(work / "skills", "alpha")
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skill")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            real_run = subprocess.run
+
+            def older_git(arguments: list[str], **kwargs: Any):
+                if "ls-tree" in arguments and any(argument.startswith("--format") for argument in arguments):
+                    return subprocess.CompletedProcess(arguments, 129, b"", b"usage")
+                return real_run(arguments, **kwargs)
+
+            with patch("capalith.intake.subprocess.run", side_effect=older_git):
+                result, _revision = scan_git_source(store, source.id)
+            self.assertEqual(ScanResult(source.id, 1, 0), result)
+
+    def test_git_is_started_by_its_full_path_from_absolute_path_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project, tools = root / "project", root / "tools"
+            for folder in (project, tools):
+                folder.mkdir()
+                for name in ("git", "git.exe"):
+                    (folder / name).write_bytes(b"")
+                    (folder / name).chmod(0o755)
+            path = os.pathsep.join(("", ".", "project", str(root / "missing"), str(tools)))
+            previous = Path.cwd()
+            os.chdir(project)
+            try:
+                for windows, name in ((False, "git"), (True, "git.exe")):
+                    with self.subTest(windows=windows), patch.object(intake.fs, "WINDOWS", windows), \
+                            patch("capalith.intake.subprocess.run",
+                                  return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run:
+                        intake._run_git(["version"], {"PATH": path}, 5, "failed")
+                        self.assertEqual(str(tools / name), run.call_args.args[0][0])
+                with patch("capalith.intake.subprocess.run") as run, self.assertRaisesRegex(StoreError, "Git was not found"):
+                    intake._run_git(["version"], {"PATH": os.pathsep.join(("", "."))}, 5, "failed")
+                run.assert_not_called()
+            finally:
+                os.chdir(previous)
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_a_path_folder_that_cannot_be_read_is_passed_over_when_looking_for_git(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            closed, tools = root / "closed", root / "tools"
+            for folder in (closed, tools):
+                folder.mkdir()
+                (folder / "git").write_bytes(b"")
+                (folder / "git").chmod(0o755)
+            closed.chmod(0)
+            try:
+                self.assertEqual(str(tools / "git"), intake._git_program(os.pathsep.join((str(closed), str(tools))), "git"))
+                with self.assertRaisesRegex(StoreError, "Git was not found"):
+                    intake._git_program(str(closed), "git")
+            finally:
+                closed.chmod(0o700)
+
+    def test_git_scan_does_not_run_git_in_the_current_folder(self) -> None:
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git, "the Git intake tests require installed Git")
+        git_folder = str(Path(real_git).resolve().parent)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            work, remote = make_git_remote(root)
+            make_skill(work / "skills", "alpha")
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skill")
+            commit = git("-C", work, "rev-parse", "HEAD").stdout.strip().decode()
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            project, control = root / "current project", root / "control"
+            project.mkdir()
+            control.mkdir()
+            planted = project / ("git.exe" if os.name == "nt" else "git")
+            if os.name == "nt":
+                # Windows PowerShell 5.1 compiles a real .exe without a new dependency.
+                # PowerShell 7 does not support ConsoleApplication output.
+                powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                code = root / "marker.cs"
+                code.write_text(
+                    'public class Marker { public static void Main() { '
+                    'System.IO.File.WriteAllText("git-was-run", "ran\\n"); } }',
+                    encoding="utf-8",
+                )
+                subprocess.run(
+                    [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+                     "Add-Type -LiteralPath $env:CAPALITH_TEST_SOURCE "
+                     "-OutputAssembly $env:CAPALITH_TEST_PROGRAM "
+                     "-OutputType ConsoleApplication -ErrorAction Stop"],
+                    env={**os.environ, "CAPALITH_TEST_SOURCE": str(code), "CAPALITH_TEST_PROGRAM": str(planted)},
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+                )
+            else:
+                planted.write_text("#!/bin/sh\nprintf 'ran\\n' > git-was-run\n", encoding="utf-8")
+                planted.chmod(0o755)
+
+            # A positive control proves the planted program really leaves its mark.
+            subprocess.run([str(planted)], cwd=control, check=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+            self.assertEqual(b"ran\n", (control / "git-was-run").read_bytes())
+            previous = Path.cwd()
+            os.chdir(project)
+            try:
+                # Windows searches the current folder even with only absolute PATH entries.
+                # The second case also exercises empty and relative entries on POSIX.
+                for path in (git_folder, os.pathsep.join(("", ".", "relative-tools", git_folder))):
+                    with self.subTest(path=path), patch.dict(os.environ, {"PATH": path}):
+                        try:
+                            result, revision = scan_git_source(store, source.id)
+                        finally:
+                            self.assertFalse((project / "git-was-run").exists(), "the planted Git ran")
+                        self.assertEqual(ScanResult(source.id, 1, 0), result)
+                        self.assertEqual(GitRevision("refs/heads/main", commit), revision)
+                        self.assertEqual(["skills/alpha"], [item["bundle_path"] for item in store.list_artifacts()])
+            finally:
+                os.chdir(previous)
 
     def test_git_scan_ignores_hostile_parent_environment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

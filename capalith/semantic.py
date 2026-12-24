@@ -106,6 +106,19 @@ def model_directory() -> Path:
     )
 
 
+def model_missing() -> bool:
+    """Whether semantic search is on but a file of its model is not on disk (contents are checked when it loads).
+
+    A folder that cannot be read is not called missing: the model may be there.
+    """
+    config = load_settings()["semantic"]
+    directory = model_directory()
+    try:
+        return config["enabled"] and not all((directory / name).is_file() for name in config["model"]["files"])
+    except OSError:
+        return False
+
+
 def projection(name: str, description: str, skill_text: str) -> str:
     from capalith.catalog import skill_markdown_body
 
@@ -117,8 +130,10 @@ def projection_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _verify_model_directory(directory: Path) -> Path:
-    for relative, expected in load_settings()["semantic"]["model"]["files"].items():
+def _verify_model_directory(directory: Path, names: Iterable[str] | None = None) -> Path:
+    files = load_settings()["semantic"]["model"]["files"]
+    for relative in files if names is None else names:
+        expected = files[relative]
         path = directory / relative
         if not path.is_file():
             raise SemanticUnavailable(
@@ -135,7 +150,11 @@ def _verify_model_directory(directory: Path) -> Path:
 
 def _build_model(directory: str, identity: str, name: str, threads: int):
     verified = _verify_model_directory(Path(directory))
+    # ONNX Runtime's official builds report usage by default. Its Privacy.md names both switches: the variable, read when
+    # the library starts, on Linux and macOS, and the call on Windows.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     try:
+        importlib.import_module("onnxruntime").disable_telemetry_events()
         TextEmbedding = importlib.import_module("fastembed").TextEmbedding
 
         return TextEmbedding(
@@ -184,9 +203,11 @@ def _give_memory_back() -> None:
     """Best effort: a failure here never reaches a search (the model is already dropped)."""
     try:
         gc.collect()
-        import ctypes          # glibc only: other platforms keep what the allocator holds
+        if sys.platform != "linux":
+            return             # malloc_trim is glibc's: other platforms keep what the allocator holds
+        import ctypes
 
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
+        ctypes.CDLL(None).malloc_trim(0)   # the C library this process already runs on; nothing is looked up by name
     except Exception:          # noqa: BLE001 - optional cleanup
         pass
 
@@ -309,12 +330,18 @@ def provision_notice() -> str:
 
 
 def provision_model(announce: Callable[[str], None] | None = None) -> Path:
+    """Download the pinned model and verify it. A folder that is already there gets its missing files; none is replaced."""
     target = model_directory()
     try:
         return _verify_model_directory(target)
     except SemanticUnavailable:
-        if target.exists():
+        if target.exists() and not target.is_dir():
             raise
+    files = load_settings()["semantic"]["model"]["files"]
+    try:
+        _verify_model_directory(target, [name for name in files if os.path.lexists(target / name)])
+    except SemanticUnavailable as error:
+        raise SemanticUnavailable(f"{error} in {target}; move that file away, then provision again") from error
     if announce is not None:
         announce(provision_notice())
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -327,10 +354,17 @@ def provision_model(announce: Callable[[str], None] | None = None) -> Path:
             revision=load_settings()["semantic"]["model"]["revision"],
             local_dir=staged,
             allow_patterns=list(load_settings()["semantic"]["model"]["files"]),
+            token=False,       # the model is public: never send a saved Hugging Face login
         )
         _verify_model_directory(staged)
-        os.replace(staged, target)
-        return target
+        if not target.exists():
+            os.replace(staged, target)
+            return target
+        for name in files:
+            if not os.path.lexists(target / name):
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
+                os.replace(staged / name, target / name)
+        return _verify_model_directory(target)
     except SemanticUnavailable:
         raise
     except Exception as error:

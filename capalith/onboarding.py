@@ -10,17 +10,104 @@ from typing import Sequence
 
 import yaml
 
-from capalith.intake import scan_git_source, scan_local_source
+from capalith.identity import BundleEntryError, _entry_error
+from capalith.intake import _skip_reason, scan_git_source, scan_local_source
 from capalith.store import LinkInPath, Store, StoreError, StoreLinkRefused, open_or_create
 from capalith.settings import load_settings, settings_operation
+from capalith.textsafe import LeftOut
+
+PROJECT_LINK_SKIPPED = "project_link_skipped"
+FOLDER_SKIPPED = "folder_skipped"
+
+
+def _reported(path: Path) -> str:
+    """The path as a tool answer can carry it: bytes of a name that are not UTF-8 show as code points."""
+    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _is_within(path: Path, folders: Sequence[Path]) -> bool:
+    return any(path.is_relative_to(folder) for folder in folders)
+
+
+def _require_usable(folder: Path) -> None:
+    """Raise when the catalog cannot store the folder's real path, or, with the system's own error, when the folder
+    cannot be listed, or can be listed but not entered."""
+    try:
+        os.path.realpath(folder).encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise _entry_error(folder, "its real path is not valid UTF-8") from error
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            entry.stat(follow_symlinks=False)
+            return
+
+
+def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path], unreadable: list[LeftOut]) -> list[Path]:
+    """A skill folder and the folders its category and skill links lead to, never links inside a bundle.
+
+    With `allowed`, a link that leads outside those folders is noted in `refused` and not followed. A link to a folder
+    that cannot be used is noted in `unreadable`, with the reason. Intake still owns no-follow observation and rejects
+    bundle links; it names an unreadable folder that is not a link.
+    """
+    roots = [root]
+    visited: set[Path] = set()
+    for directory, dirs, filenames in os.walk(root, followlinks=True):
+        path = Path(directory)
+        resolved = path.resolve(strict=True)
+        if resolved in visited:
+            dirs.clear()
+            continue
+        visited.add(resolved)
+        if path.is_symlink():
+            roots.append(resolved)
+        names = [] if "SKILL.md" in filenames or "SKILL.md" in dirs else sorted(
+            name for name in dirs if not name.startswith(".")
+        )
+        outside = [name for name in names if allowed is not None and not _is_within((path / name).resolve(), allowed)]
+        refused.extend(path / name for name in outside)
+        dirs[:] = [name for name in names if name not in outside]
+        for name in [name for name in dirs if os.path.islink(path / name)]:       # False, not an error, where it cannot look
+            try:
+                _require_usable(path / name)
+            except (OSError, BundleEntryError) as error:
+                unreadable.append(_skip_reason(path / name, error))
+                dirs.remove(name)
+    return roots
+
+
+def with_linked_roots(roots: Sequence[Path], unreadable: list[LeftOut]) -> list[Path]:
+    """Folders the user configured, each followed by the folders its category and skill links lead to."""
+    selected: list[Path] = []
+    for root in roots:
+        selected.append(root)
+        try:
+            selected.extend(_linked_roots(root.expanduser().resolve(strict=True), None, [], unreadable)[1:])
+        except (OSError, RuntimeError):
+            continue               # preparation checks the folder itself and reports what is wrong with it
+    return selected
+
+
+def links_left_out(roots: Sequence[Path]) -> list[LeftOut]:
+    """One line per category or skill link that leads outside the folders an agent chose: those are not followed."""
+    refused: list[Path] = []
+    allowed = [root.resolve() for root in roots]
+    for root in allowed:
+        try:
+            _linked_roots(root, allowed, refused, [])     # links that stay inside are intake's to read and to name
+        except (OSError, RuntimeError):
+            continue
+    return [LeftOut.of(link, "it links outside the folders in source_paths; add its target there to search it") for link in refused]
 
 
 @settings_operation
 def discover_sources(
     workspace: Path | None = None, host_homes: dict[str, Path] | None = None,
-    extra_paths: Sequence[Path] | None = None,
+    extra_paths: Sequence[Path] | None = None, *, skipped: list[LeftOut] | None = None,
 ) -> dict[str, object]:
-    """Probe host skill locations, not the disk or other Hermes profiles."""
+    """Probe host skill locations, not the disk or other Hermes profiles.
+
+    `skipped`, when given, receives the links and folders left out, which `warnings` names too.
+    """
     config = load_settings()["sources"]
     homes = {
         host: Path((host_homes or {}).get(host) or os.environ.get(values["home_env"]) or values["home_default"]).expanduser()
@@ -80,53 +167,69 @@ def discover_sources(
         warnings.append("hermes_config_unavailable")
     additions = (Path(path).expanduser() for path in config["extra"]) if extra_paths is None else extra_paths
     candidates.extend((path, "extra") for path in additions)
-    sources: dict[Path, dict[str, object]] = {}
-    for supplied, origin in candidates:
+    # The user's own folders come first: a project's link may lead into them, or stay inside the project, and nowhere else.
+    allowed = [repository or current]
+    found: dict[int, list[Path]] = {}
+    left_out: set[tuple[str, LeftOut]] = set()
+    for position in sorted(range(len(candidates)), key=lambda index: candidates[index][1].startswith("workspace:")):
+        supplied, origin = candidates[position]
+        project = origin.startswith("workspace:")
         try:
             if not supplied.is_absolute():
                 raise ValueError("host directories must be absolute")
             root = supplied.resolve(strict=True)
             if not root.is_dir():
                 raise ValueError("skill source must be a directory")
-            roots = [root]
-            # Resolve installed category/skill links, never links inside a bundle.
-            # Intake still owns no-follow observation and rejects bundle links.
-            visited: set[Path] = set()
-            for directory, dirs, filenames in os.walk(root, followlinks=True):
-                path = Path(directory)
-                resolved = path.resolve(strict=True)
-                if resolved in visited:
-                    dirs.clear()
+            refused: list[Path] = []
+            unreadable: list[LeftOut] = []
+            if project and not _is_within(root, allowed):
+                refused.append(supplied)
+            else:
+                try:
+                    _require_usable(supplied)
+                except (OSError, BundleEntryError) as error:
+                    if origin == "extra":
+                        raise                  # the user asked for this folder: setup stops
+                    left_out.add((FOLDER_SKIPPED, _skip_reason(supplied, error)))
                     continue
-                visited.add(resolved)
-                if path.is_symlink():
-                    roots.append(resolved)
-                dirs[:] = [] if "SKILL.md" in filenames or "SKILL.md" in dirs else sorted(
-                    name for name in dirs if not name.startswith(".")
-                )
-            for resolved in roots:
-                entry = sources.setdefault(resolved, {"path": str(resolved), "origins": []})
-                origins = entry["origins"]
-                assert isinstance(origins, list)
-                if origin not in origins:
-                    origins.append(origin)
+                found[position] = _linked_roots(root, allowed if project else None, refused, unreadable)
+            if not project:
+                allowed.extend(found[position])
+            left_out.update((PROJECT_LINK_SKIPPED, LeftOut.of(link, "it links outside the project and your own skill folders"))
+                            for link in refused)
+            left_out.update((FOLDER_SKIPPED, reason) for reason in unreadable)
         except FileNotFoundError:
             if origin == "extra":
                 warnings.append("source_unavailable:extra")
             continue
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, BundleEntryError):
             warnings.append(f"source_unavailable:{origin}")
+    sources: dict[Path, dict[str, object]] = {}
+    for position, (_, origin) in enumerate(candidates):
+        for resolved in found.get(position, ()):
+            entry = sources.setdefault(resolved, {"path": str(resolved), "origins": []})
+            origins = entry["origins"]
+            assert isinstance(origins, list)
+            if origin not in origins:
+                origins.append(origin)
+    warnings.extend(f"{code}: {line}" for code, line in left_out)
+    if skipped is not None:
+        skipped.extend(line for _, line in sorted(left_out))
     return {"sources": list(sources.values()), "warnings": sorted(set(warnings)),
-            "searched": list(dict.fromkeys(str(path) for path, _ in candidates)),
-            "workspace": str(current), "host_homes": {host: str(path) for host, path in homes.items()},
+            "searched": list(dict.fromkeys(_reported(path) for path, _ in candidates)),
+            "workspace": _reported(current), "host_homes": {host: _reported(path) for host, path in homes.items()},
             "scope": "host_directories_not_active_host_inventory"}
 
 
 @settings_operation
 def prepare_catalog(
     roots: Sequence[Path] = (), git_sources: Sequence[Sequence[str]] = (),
+    *, skipped: list[LeftOut] | None = None,
 ) -> Path:
-    """Prepare only explicitly selected sources before serving read-only calls."""
+    """Prepare only explicitly selected sources before serving read-only calls.
+
+    `skipped`, when given, receives one line per skill left out: its path and why.
+    """
     configured = load_settings()["storage"]["data_dir"]
     if configured:
         catalogs = Path(configured).expanduser()
@@ -183,11 +286,13 @@ def prepare_catalog(
             source = registered.get((kind, locator, requested_ref))
             if kind == "local":
                 source = source or store.add_local_source(Path(locator))
-                scan_local_source(store, source.id)
+                result = scan_local_source(store, source.id)
             else:
                 assert requested_ref is not None
                 source = source or store.add_git_source(locator, requested_ref)
-                scan_git_source(store, source.id)
+                result, _revision = scan_git_source(store, source.id)
+            if skipped is not None:
+                skipped.extend(result.skipped)
     finally:
         os.close(descriptor)
     return database

@@ -8,7 +8,7 @@
 
 **Capalith helps your coding agent find the right skill for a task.** It indexes the Agent Skills (folders with a `SKILL.md`) on your machine and answers over MCP with ranked matches and where to read them. Search runs locally; AI ranking is optional and off by default.
 
-It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. Alpha software. Version 0.2.4 supports native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12.
+It is for people who use Claude Code, Codex or another MCP client and keep a folder of skills. The version you can install today is 0.2.4; 0.3.0 is being prepared as a public beta. Both target native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. The installation check below has passed on GitHub's hosted Linux, macOS and Windows runners.
 
 Install the 0.2.4 GitHub pre-release wheel:
 
@@ -36,17 +36,27 @@ Capalith provides:
 
 Connect Capalith, then ask your agent to find a skill for a task. The server starts without a catalog or source arguments. The first search discovers supported skill directories, prepares the local catalog, and returns matches. No readiness call, database path, source IDs, separate scan command, or companion-guide installation is required. Capalith provides navigation; the agent decides when to use it and the host retains control of skill loading.
 
-Version 0.2.4 supports these native platforms with SQLite FTS5. Git is needed only for Git sources.
+The published 0.2.4 release supports these native platforms with SQLite FTS5; the 0.3.0 beta candidate keeps the same platform targets. Git is needed only for Git sources, in version 2.29 or newer.
 
-| Platform | Python | Automated checks |
+| Platform | Python | Configured automated checks |
 | --- | --- | --- |
 | Linux x86_64 | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 | macOS arm64, Apple silicon | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 | Windows x86_64, native | 3.11, 3.12 | Full suite, pinned dependency install, default model download and embedding |
 
-The [CI matrix](https://github.com/Kayhusk/capalith/actions/workflows/ci.yml) runs the checks above on every push and pull request. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. CI does not establish a person completing installation, a live MCP client connection, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
+The [CI matrix](https://github.com/Kayhusk/capalith/actions/workflows/ci.yml) runs the checks above on pushes to `main` and on every pull request. Platform-specific tests run on the relevant operating system; POSIX-only tests skip on Windows, where native handle, ACL and junction tests run instead. Linux Python 3.13 and WSL2 are additional experimental checks. These checks do not establish a person completing installation, Intel Mac or Windows ARM compatibility, network filesystem behavior, or performance across platforms.
+
+The `README install and MCP` jobs additionally run the marked commands below outside the checkout, in clean homes on Linux, macOS and Windows with Python 3.11. One pass installs the public 0.2.4 README wheel literally; another changes only its wheel operand to the 0.3.0 candidate built by CI. Each provisions and verifies the model, checks Claude Code's real stdio connection and Codex's registration, then searches three example skills through the installed server's MCP protocol. The check has passed on GitHub's hosted Linux, macOS (macos-15) and Windows runners for the 0.3.0 candidate, and the full suite passed on macOS arm64 with Python 3.11 and 3.12. These checks need no account or API key and do not prove a model choosing a tool, a desktop application's PATH, macOS Gatekeeper, Windows SmartScreen, or a person completing installation.
 
 Version 0.2.4 includes the native platform support above. Install its wheel from the [GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.4); PyPI publication is pending, so installing by package name is not available yet. The earlier [0.2.2 pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.2) predates the native Windows port; its README describes that version. Earlier releases are on the [releases page](https://github.com/Kayhusk/capalith/releases); 0.1.4, 0.1.5 and 0.2.0 were never published, and the [changelog](CHANGELOG.md) includes them in 0.2.1.
+
+### Versions and upgrades
+
+Starting with 0.3.0, a minor release (0.4.0, 0.5.0 and so on) may require settings changes, a catalog migration or a re-index.
+Any such change will include upgrade instructions in the changelog, including backup and shared-client steps where needed.
+Patch releases (0.3.1, 0.3.2 and so on) will keep existing settings and catalogs compatible, without a required migration or re-index.
+
+This policy starts with the beta. Earlier releases used patch numbers for some upgrade steps: 0.2.1 upgraded the catalog format, 0.2.2 and 0.2.3 added settings that older readers reject, and 0.2.4 changed the semantic index fingerprint. Read those releases' [upgrade notes](CHANGELOG.md) when coming from 0.1.3 through 0.2.4. The 0.3.0 preparation adds no settings or catalog-format change beyond 0.2.4.
 
 <a id="optional-task-arrival-suggestions-unreleased"></a>
 
@@ -109,13 +119,14 @@ See the [event and correlation contract](docs/outcomes.md) for exact fields, rev
 
 ### Full installation
 
-Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the GitHub pre-release wheel; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
+Use Python 3.11 or 3.12 on a native platform in the table above. The commands below install the published 0.2.4 GitHub pre-release wheel while 0.3.0 is being prepared; uv can fetch the requested Python. WSL2 is optional on Windows. If you choose it, keep your skill folders and Capalith's files on its Linux filesystem.
 
 The earlier Linux installation measurement used about 300 MB of disk, plus about 100 MB when uv also installed Python: the program and libraries took 236 MB, the default model about 67 MB, and uv's Python 3.11 about 96 MB. Windows and macOS installation sizes and times have not been measured.
 
 1. Install [uv using its instructions for your operating system](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal if the installer asks you to update your PATH.
 2. Install the 0.2.4 GitHub pre-release wheel:
 
+   <!-- stranger-install:install -->
    ```bash
    uv tool install --python 3.11 https://github.com/Kayhusk/capalith/releases/download/v0.2.4/capalith-0.2.4-py3-none-any.whl
    ```
@@ -125,6 +136,7 @@ The earlier Linux installation measurement used about 300 MB of disk, plus about
 3. If uv warns that its tool folder is not on your PATH, run `uv tool update-shell` and open a new terminal ([uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/)). If a command below says "command not found", this is why.
 4. Download the search model once, then check it. `capalith-model provision` says what it will download before it starts (about 67 MB from Hugging Face) and where the files go (`$XDG_CACHE_HOME/capalith/models`, `~/.cache/capalith/models` by default); it needs the network once. Both commands print the model's path when they work.
 
+   <!-- stranger-install:model -->
    ```bash
    capalith-model provision
    capalith-model verify
@@ -142,12 +154,23 @@ To rebuild a reviewed development wheel with matching bytes, use the [declared b
 
 ### Connect your agent
 
-One command connects the two most common clients (each from its own documentation: [Claude Code, "Add a local stdio server"](https://code.claude.com/docs/en/mcp); [Codex, "MCP"](https://developers.openai.com/codex/mcp)). The `--` separates the client's own options from Capalith's command:
+Install your client first using its own instructions: [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli). Then run its connection command below ([Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp), [Codex's MCP documentation](https://developers.openai.com/codex/mcp)). The `--` separates the client's own options from Capalith's command:
 
+<!-- stranger-install:connect -->
 ```bash
 claude mcp add --transport stdio capalith -- capalith-mcp
 codex mcp add capalith -- capalith-mcp
 ```
+
+Check the connections without an API key or login:
+
+<!-- stranger-install:check -->
+```bash
+claude mcp get capalith
+codex mcp list
+```
+
+Claude Code should report `Status: Connected`: it starts the server and completes its MCP handshake. Codex's list confirms registration only. A model conversation in either client needs that client's own account; these checks do not prove an agent choosing or calling a tool.
 
 To search one more skill folder of your own, add `--extra-source /absolute/path` after `capalith-mcp` in the same command. Other clients take the same command in their own MCP settings, as below.
 
@@ -180,6 +203,7 @@ For profile-local model and catalog storage, set `CAPALITH_SEMANTIC_MODEL` durin
 
 ### Check that it works
 
+<!-- stranger-install:query -->
 Ask your agent: "Find a skill for tuning a violin." The agent searches in its own words; for the search `tuning a violin` the answer below is exactly what Capalith returned, on three made-up skills (violin tuning, pasta cooking, tide tables). The first search prepares the catalog and answers in about a second or two; later searches answer in a fraction of a second. The path after `read:` is the full path of that skill's `SKILL.md`; here it is shown with your home folder as a placeholder.
 
 ```
@@ -245,7 +269,7 @@ The same ranking, fallback and continuation contract applies to both routes. The
 
 ### Check readiness in the search runtime
 
-Run `capalith-model verify` with the same environment that starts the server. A model provisioned under another profile's cache does not make this runtime ready. If verification fails because the pinned model is absent, use the documented `capalith-model provision` command in that environment, then verify again. Provisioning downloads model files; searching never downloads them. Keep the selected location within the current profile's permitted storage.
+Run `capalith-model verify` with the same environment that starts the server. A model provisioned under another profile's cache does not make this runtime ready. If verification fails because the pinned model is absent, use the documented `capalith-model provision` command in that environment, then verify again. If the model folder is there but incomplete, provisioning adds the missing files. It never replaces a file: if one fails its check, it names that file; move it away and provision again. Provisioning downloads model files; searching never downloads them. Keep the selected location within the current profile's permitted storage.
 
 Check `retrieval.method` on a free search result: `sqlite_fts5_bm25_local_semantic_rrf` confirms that query used both local rankings. `sqlite_fts5_bm25` can mean the local model or indexed vectors were unavailable, or that no semantic candidate met the similarity threshold. Run the native model verification and check the selected catalog before attributing that result to setup. Stored vectors alone do not establish model readiness; a ready model does not guarantee a semantic match for every query. Do not lower the threshold just to change the reported method.
 
@@ -255,7 +279,7 @@ A server that has not searched for five minutes drops the search model from memo
 
 ### Select the host's actual skill roots
 
-A fixed `--source` list searches only those roots. A catalog with no invalid or missing entries can still omit skills that the host exposes elsewhere, including a managed seat's projected skill directory. Catalog coverage counts describe the selected sources, not the host's active loadout.
+A fixed `--source` list searches only those roots and the folders that category or skill links inside them lead to. `source_paths`, which an agent can set, does not follow links that lead outside its folders; the search answer names them instead. The CLI's `source add-local` ignores such links. A catalog with no invalid or missing entries can still omit skills that the host exposes elsewhere, including a managed seat's projected skill directory. Catalog coverage counts describe the selected sources, not the host's active loadout.
 
 When the host supplies exact authorized roots, pass them as `source_paths` to default-mode `discover` or `index_skills`, in precedence order. To retain selected shared roots, include those after the host root in the same explicit list. Capalith prepares a separate catalog for the selection; it does not require a copied skill tree or an edit to an existing catalog's registrations. Explicit `--source` connections instead require their owner to select the intended roots at startup; they reject per-search source changes.
 
@@ -276,13 +300,13 @@ The detector checks these locations, not the whole filesystem:
 - [Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills): the current `$HERMES_HOME/skills`, defaulting to `~/.hermes/skills`, plus `skills.create_dir` and `skills.external_dirs` from that profile's `config.yaml`. Configured paths expand `~` and environment variables; relative paths resolve against that profile home. Config reads are limited to 1 MiB and must be regular, non-symlinked files.
 - Project `.agents/skills` and `.claude/skills` from the task directory through its nearest Git root, plus `.hermes/skills` at that root. Outside Git, only the task directory is checked.
 
-Root symlinks and linked category or skill directories, including links nested inside categories, resolve to canonical intake roots. Traversal stops at each skill bundle and skips previously visited directories to avoid cycles. Supporting-file links inside bundles remain rejected. Identical canonical source roots are deduplicated. Discovery reports warnings and origins; it does not prove a host loaded or used the skills. Other Hermes profiles, plugin registries, managed enterprise locations, dynamic host state, and arbitrary workspace descendants are not searched. This is source-location discovery, not a replacement for each host's skill inventory, enablement, precedence, quarantine, or project-trust rules. The agent must honor those decisions before using retrieved guidance.
+Root symlinks and linked category or skill directories, including links nested inside categories, resolve to canonical intake roots. In a project's own skill folders, a link is followed only when it stays inside the project or leads into one of your own skill folders; any other is skipped with a warning that names it, and `--extra-source` adds such a folder on purpose. Traversal stops at each skill bundle and skips previously visited directories to avoid cycles. Links inside a skill are not followed: a skill that holds one, or a file that cannot be read, is left out as a whole and the other skills are still indexed. So is a folder that cannot be read or whose path is not valid UTF-8, linked or not, unless you named it yourself as a source. A skill whose front matter is not valid cannot be found either, for example one with a colon in a description without quotes, or with a YAML alias or merge key. The search answer gives the reason for the first such skill, and for front matter what to correct, then its path in quotes, shortened in the middle if it is long. `config_show` lists them all with their full paths under `catalog.skipped_skills`, and the CLI `scan` reports them under `skipped`. A `.git`, `.hg` or `.svn` folder or file inside a skill is never indexed. Identical canonical source roots are deduplicated. Discovery reports warnings and origins; it does not prove a host loaded or used the skills. Other Hermes profiles, plugin registries, managed enterprise locations, dynamic host state, and arbitrary workspace descendants are not searched. This is source-location discovery, not a replacement for each host's skill inventory, enablement, precedence, quarantine, or project-trust rules. The agent must honor those decisions before using retrieved guidance.
 
 The catalog lives under `$XDG_DATA_HOME/capalith/catalogs`, or `~/.local/share/capalith/catalogs` by default. Its path depends on the selected sources and their order, so clients with the same selection and data directory reuse one catalog. First search and changed context prepare the catalog. Searches with unchanged context, including pagination, read stored snapshots without rescanning. Use `index_skills` to observe later source changes. There is no watcher or background service; the only timer drops the search model after it has been idle ([settings](docs/settings.md#releasing-the-search-model-when-idle)). Default-mode `discover` is annotated as catalog-writing and non-destructive; the other retrieval tools remain read-only.
 
-The catalog's immediate containing directory must be owned by your effective user or root, with no other-user write permission. Group write is allowed only for your verified user-private primary group: its name matches your account and neither the group nor user database lists another member. Thus 0700/0755 folders and ordinary 0775 project folders under umask 002 with that scheme work; protected administrator-owned read-only catalogs also work. Other shared writable destinations, including sticky shared folders, are refused with the folder name and repair advice. This applies before database/lock access and to read-only opens. First preparation creates missing directories as 0700. The ranking cache uses the same storage rule; refusal gives a visible warning with free results. Symlinks are refused throughout the path; owner/mode checks cover only the immediate directory, so use ancestors you trust. See [catalog directory trust](docs/settings.md#catalog-directory-trust).
+The catalog's immediate containing directory must be owned by your effective user or root, with no other-user write permission. Group write is allowed only for your verified user-private primary group: its name matches your account and neither the group nor user database lists another member. Thus 0700/0755 folders and ordinary 0775 project folders under umask 002 with that scheme work; protected administrator-owned read-only catalogs also work. Other shared writable destinations, including sticky shared folders, are refused with the folder name and repair advice. The catalog file and any journal file beside it follow the same rule. This applies before database/lock access and to read-only opens. First preparation creates missing directories as 0700. The ranking cache uses the same storage rule; refusal gives a visible warning with free results. Symlinks are refused throughout the path; owner/mode checks cover only the immediate directory, so use ancestors you trust. See [catalog directory trust](docs/settings.md#catalog-directory-trust).
 
-After failed setup, correct the cause and use `index_skills`, or supply corrected context to `discover`. Unchanged searches do not retry setup or serve the prior catalog. Completed source scans remain stored; a failed source scan preserves that source's previous complete observation. Sources commit independently. Generic setup errors redact source and configuration details; specific settings, link and directory-trust diagnostics can name the escaped owner-selected path or rejected key. A catalog written by a newer Capalith is refused with a fixed sentence holding only two numbers and no path. Do not manually change registrations in an automatically managed catalog.
+After failed setup, correct the cause and use `index_skills`, or supply corrected context to `discover`. Unchanged searches do not retry setup or serve the prior catalog. A skill left out of a scan is not searchable until a later scan can read it. Completed source scans remain stored; a failed source scan preserves that source's previous complete observation. Sources commit independently. Generic setup errors redact source and configuration details; specific settings, link and directory-trust diagnostics can name the escaped owner-selected path or rejected key. A catalog written by a newer Capalith is refused with a fixed sentence holding only two numbers and no path. Do not manually change registrations in an automatically managed catalog.
 
 If you see `catalog_newer: this catalog was written by a newer Capalith (catalog format N; this version reads up to M). Upgrade Capalith, or point at another catalog.`, a newer Capalith has written this catalog (for example, a client that shares it was upgraded first). Upgrade this one, or select another catalog (another `--db`, another `storage.data_dir`, or a different source list); do not delete or edit the file. The same sentence comes from the first catalog call over MCP and the command line. 0.1.3 cannot say it: its MCP server answers `catalog_setup_failed` (or `database_unavailable` on a `--db` server) with no cause, and its command line prints only `unsupported store schema version: N`.
 
@@ -310,7 +334,7 @@ capalith-mcp --source /absolute/path/to/skills
 capalith-mcp --git https://example.com/skills.git refs/heads/main
 ```
 
-These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `preparing`, `ready`, or `setup_failed`) without preparing a catalog. During preparation, including automatic mode's first index, it answers without waiting or opening the unfinished catalog: the database path is absent and the source inventory is not yet available. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
+These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `preparing`, `ready`, or `setup_failed`) without preparing a catalog. During preparation, including automatic mode's first index, it answers without waiting or opening the unfinished catalog: the database path is absent and the source inventory is not yet available. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. `--source` follows links in the folder you name, also to places outside it, so point it only at folders you trust. `--git` needs Git 2.29 or newer. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
 
 Each connection refreshes this explicit selection at its first catalog call. Git preparation may fetch the configured ref; local preparation needs no network. Restart these connections to pick up later source changes. A failed refresh returns a tool error and leaves the connection available; it never serves the old catalog or automatically retries indexing. Correct the cause and reconnect to try again. `automatic_behavior.source_scan` and `automatic_refresh` report `first_catalog_call_per_connection`. Use `--db` below for manual source lifecycle control.
 
@@ -352,7 +376,7 @@ python3 -m capalith.semantic provision
 python3 -m capalith.semantic verify
 ```
 
-The semantic model uses the network only during `python3 -m capalith.semantic provision`; its scans and queries use local files with `local_files_only=True`. An enabled AI ranking transport separately sends explicit search inputs to its provider as described above.
+The semantic model uses the network only during `python3 -m capalith.semantic provision`; its scans and queries use local files with `local_files_only=True`. ONNX Runtime, the library that runs the model, reports usage to its maker by default; Capalith turns that off before the library loads. On Windows the library can still write one start-up event to the system's own tracing, which is recorded only while a trace session is running. An enabled AI ranking transport separately sends explicit search inputs to its provider as described above.
 
 ## Advanced: manage a catalog through the CLI
 
@@ -418,7 +442,7 @@ python3 -m capalith --db "$DB" scan "$SOURCE_ID"
 python3 -m capalith --db "$DB" source review "$SOURCE_ID"
 ```
 
-Each scan records the requested ref and resolved commit. Later scans of a moving ref keep records of earlier revisions.
+Each scan records the requested ref and resolved commit. Later scans of a moving ref keep records of earlier revisions. `source review` compares the ref with the last scan without storing anything: `absent` lists skills that are gone, and `skipped` lists skills that are still there but cannot be used, each with the reason.
 
 Review fetches the configured ref, compares its commit and skill contents with the last successful scan, and reports any changes without updating the catalog. After upgrading an older database that stores multiple Git revisions for one source, scan that source once before review.
 
@@ -456,7 +480,7 @@ including on later pages. `search.metadata_first = false` restores resource-only
 see [field weights and limits](docs/settings.md#search-and-traversal). This is an
 ordering rule, not a guarantee that a returned skill fits.
 
-Free results also include `semantic.status`, `reason`, `indexed` and `total`. `used` confirms a semantic contribution; `no_match` means no semantic candidate passed the gate; `unavailable` names a model or vector failure. `stale` asks for `index_skills` after an incomplete index or changed model/projection. A stale index falls back to lexical search until refreshed.
+Free results also include `semantic.status`, `reason`, `indexed` and `total`. `used` confirms a semantic contribution; `no_match` means no semantic candidate passed the gate; `unavailable` names a model or vector failure; with reason `model_not_installed`, run `capalith-model provision` and refresh. With the model in place, `stale` asks for `index_skills` after an incomplete index or changed model/projection. A stale index falls back to lexical search until refreshed.
 
 The default projection now includes up to 2048 body characters, previously 64,
 using the same local model. Existing catalogs need one index refresh before

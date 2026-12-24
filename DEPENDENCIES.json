@@ -34,7 +34,7 @@
       "requires_python": ">=3.10,<3.14",
       "runtime_dependencies": [
         "anyio==4.14.2",
-        "certifi==2026.7.22",
+        "certifi==2026.11.20",
         "charset-normalizer==3.5.1",
         "click==8.5.0",
         "filelock==3.32.5",
@@ -147,11 +147,11 @@
       "license": "MIT"
     },
     {
-      "artifact": "certifi-2026.7.22-py3-none-any.whl",
+      "artifact": "certifi-2026.11.20-py3-none-any.whl",
       "license": "MPL-2.0",
       "name": "certifi",
-      "sha256": "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775",
-      "version": "2026.7.22"
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "version": "2026.11.20"
     },
     {
       "name": "cffi",

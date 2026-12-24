@@ -14,6 +14,7 @@ from typing import Sequence, TextIO
 
 from capalith import __version__, usage
 from capalith.catalog import CatalogError
+from capalith.filesystem import raise_open_file_limit
 from capalith.identity import BundleEntryError
 from capalith.intake import review_git_source, scan_git_source, scan_local_source
 from capalith.store import LinkInPath, Source, Store, StoreError, StoreSchemaNewer
@@ -264,6 +265,7 @@ REF must be refs/heads/NAME or refs/tags/NAME.""",
     if arguments.config:
         os.environ["CAPALITH_CONFIG"] = arguments.config
     try:
+        raise_open_file_limit()
         load_settings()
         database = Path(os.path.abspath(arguments.db))
         command_arguments = arguments.arguments
@@ -374,5 +376,7 @@ REF must be refs/heads/NAME or refs/tags/NAME.""",
     warning = value.get("ranking", {}).get("warning") if arguments.command == "discover" else None
     if warning:
         print(f"Warning: {warning}", file=stderr)
+    for reason in value["skipped"] if arguments.command == "scan" else ():
+        print(f"Warning: skipped: {reason}", file=stderr)
     stdout.write(json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n")
     return 0

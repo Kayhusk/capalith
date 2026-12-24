@@ -7,6 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from capalith.identity import BundleEntryError, FileRecord, artifact_id, hash_bundle
+from capalith.intake import scan_local_source
+from capalith.store import Store
 from tests.helpers import make_skill
 
 
@@ -53,6 +55,25 @@ class IdentityTests(unittest.TestCase):
             (second_bundle / "references" / "data.bin").write_bytes(b"v2")
             self.assertNotEqual(first_manifest.digest, hash_bundle(second_bundle).digest)
 
+    def test_repository_records_are_not_part_of_a_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            bundle = make_skill(root / "skills")
+            before = hash_bundle(bundle)
+            for name in (".git", ".hg", ".svn"):
+                (bundle / name).mkdir()
+                (bundle / name / "config").write_text("[remote]\n\turl = https://example.invalid/made-up-value-0000\n")
+                self.assertEqual(before, hash_bundle(bundle), name)
+            (bundle / "references/.git").write_text("gitdir: made-up-value-0000\n")
+            self.assertEqual(before, hash_bundle(bundle))
+
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            scan_local_source(store, store.add_local_source(root / "skills").id)
+            self.assertEqual(1, len(store.list_artifacts()))
+            self.assertNotIn(b"made-up-value-0000", store.path.read_bytes())
+
+    def test_artifact_ids_are_stable_per_source_and_path(self) -> None:
         source_id = "src_00000000000000000000000000000000"
         first_artifact_id = artifact_id(source_id, "demo")
         self.assertEqual(first_artifact_id, artifact_id(source_id, "demo"))

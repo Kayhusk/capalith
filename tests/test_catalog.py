@@ -4,12 +4,15 @@ import sqlite3
 from contextlib import closing
 import struct
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
-from capalith.catalog import CatalogError, build_discovery, extract_catalog
+import yaml
+
+from capalith.catalog import CatalogError, _parse_frontmatter, _recommend, build_discovery, extract_catalog
 from capalith.identity import artifact_id, hash_bundle
 from capalith.intake import scan_local_source
 from capalith.store import SCHEMA_VERSION, Store, StoreError
@@ -67,6 +70,39 @@ class CatalogTests(unittest.TestCase):
                 result = store.discover(query)
                 self.assertEqual("check-layout", result["candidates"][0]["name"])
 
+    def test_a_long_list_of_required_skills_is_resolved_promptly(self) -> None:
+        key = ("artifact", "digest")
+        entry = {"artifact_id": key[0], "content_digest": key[1], "name": "planner", "source_id": "source"}
+        relationships = [
+            {"relationship_type": "requires", "target_name": f"step-{number}", "evidence_line": 4,
+             "evidence_path": "SKILL.md", "metadata_key": "capalith.requires"}
+            for number in range(40000)
+        ]
+        counts = {"missing": {"count": 0}, "invalid": {"count": 0}}
+        started = time.perf_counter()
+        result = _recommend(key, {key: entry}, {"planner": [entry]}, {key: relationships * 2}, counts)
+        self.assertLess(time.perf_counter() - started, 2.0)
+        self.assertEqual("blocked", result["status"])
+        self.assertEqual([f"missing required skill 'step-{number}' declared by 'planner'" for number in range(40000)],
+                         result["uncertainty"])
+
+    def test_an_empty_selection_is_refused_rather_than_answered(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = make_catalog_skill(root / "skills", "violin-tuning")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_local_source(root / "skills")
+            scan_local_source(store, source.id)
+            artifact, digest = artifact_id(source.id, bundle.name), hash_bundle(bundle).digest
+            for call in (
+                lambda: store.discover("violin", source_ids=()),
+                lambda: store.traverse(artifact, digest, source_ids=()),
+                lambda: store.traverse(artifact, digest, relationship_types=()),
+            ):
+                with self.assertRaisesRegex(StoreError, "invalid_request"):
+                    call()
+
     def test_hyphenated_exact_name_keeps_its_semantic_bypass_below_the_gate(self) -> None:
         document = struct.pack("<384f", 1.0, *([0.0] * 383))
         query = struct.pack("<384f", 0.0, 1.0, *([0.0] * 382))
@@ -115,6 +151,75 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual((), observation.relationships)
                 if reason is not None:
                     self.assertEqual(reason, observation.reason)
+
+    def test_a_scan_names_each_skill_it_cannot_use_and_what_to_do(self) -> None:
+        top = "---\nname: alpha\n"
+        cases = (
+            ("colon", f"{top}description: Use when: the user asks\n---\n",
+             "line 3 has a colon inside the description; put the description in quotes"),
+            ("colon on a later line", f"{top}description: Use this\n  when: the user asks\n---\n",
+             "line 4 has a colon inside the description, or a wrong indent; put the description in quotes or correct the indent"),
+            ("colon elsewhere", f"{top}description: Help.\nlicense: MIT: free\n---\n",
+             "line 4 has a colon inside a value; put the value in quotes"),
+            ("tab", f"{top}description: Help.\nmetadata:\n\tkey: value\n---\n", "line 5 is indented with a tab; use spaces"),
+            ("special character", f"{top}description: @team help\n---\n",
+             "line 3 is not valid YAML; if the description holds special characters, put it in quotes"),
+            ("emphasis", f"{top}description: *Always* help\n---\n",
+             "line 3 is not valid YAML; if the description holds special characters, put it in quotes"),
+            ("alias", f"{top}description: Help.\nmetadata:\n  one: &text words\n  two: *text\n---\n",
+             "line 6 repeats another value with an alias (*); write the value itself"),
+            ("merge key", f"{top}description: Help.\nmetadata:\n  <<: {{one: words}}\n---\n",
+             "line 5 has a merge key (<<); write its keys and values themselves"),
+            ("unreadable value", f"{top}description: 2026-13-01\n---\n",
+             "the lines between --- are not valid YAML; put values with special characters in quotes"),
+            ("no description", f"{top}---\n", "it has no description; add one between the --- lines"),
+            ("empty description", f"{top}description:\n---\n", "it has no description; add one between the --- lines"),
+            ("no name", "---\ndescription: Help.\n---\n", "it has no name; add one between the --- lines"),
+            ("name style", "---\nname: My Skill\ndescription: Help.\n---\n",
+             "the name may hold only lowercase letters, digits and single hyphens between them, at most 64 characters"),
+            ("name is a number", "---\nname: 2026\ndescription: Help.\n---\n", "the name is not text; put it in quotes"),
+            ("list as description", f"{top}description: [draft]\n---\n", "the description is not text; put it in quotes"),
+            ("half an emoji", f'{top}description: "Half \\ud83d"\n---\n',
+             "the description holds a broken character escape; write the character itself"),
+            ("not closed", f"{top}description: Help.\n# Alpha\n", "it has no closing --- line after the description; add it"),
+            ("no front matter", "# Alpha\n", "its first line must be ---, followed by a name, a description and another ---"),
+            ("not a mapping", "---\n- name\n- description\n---\n",
+             "the lines between --- must read like name: my-skill and description: what it does"),
+            ("same key twice", f"{top}name: alpha\ndescription: Help.\n---\n", "a key is there twice; keep one"),
+            ("metadata", f"{top}description: Help.\nmetadata: none\n---\n", "metadata must hold indented key: value lines"),
+            ("relationship", f"{top}description: Help.\nmetadata:\n  capalith.requires: Not Valid\n---\n",
+             "capalith.requires must be skill names separated by commas"),
+            ("not text", b"\xff\xfe", "it is not UTF-8 text; save it as UTF-8"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_catalog_skill(root / "skills", "good").joinpath("notes.md").write_text("---\ntitle: a: b\n---\n")
+            (root / "skills/README.md").write_text("---\ntitle: a: b\n---\n")     # plain Markdown is nobody's broken skill
+            (root / "skills/notes").mkdir()
+            (root / "skills/notes/today.md").write_text("# Today\n")
+            expected = []
+            for label, content, problem in cases:
+                file = root / "skills" / label.replace(" ", "-") / "SKILL.md"
+                file.parent.mkdir()
+                file.write_bytes(content if isinstance(content, bytes) else content.encode())
+                expected.append(f"cannot use {file}: {problem}")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_local_source(root / "skills")
+            for scan in ("first", "unchanged"):
+                with self.subTest(scan=scan):
+                    self.assertEqual(sorted(expected), sorted(scan_local_source(store, source.id).skipped))
+            self.assertEqual(["good"], [found["name"] for found in store.discover("skill good alpha help")["candidates"]])
+
+    def test_front_matter_that_repeats_values_is_refused_before_any_value_is_built(self) -> None:
+        top = "---\nname: alpha\ndescription: Help.\nmetadata:\n"
+        for lines, built in (("  one: &text words\n  two: *text\n", False), ("  <<: {one: words}\n", False),
+                             ("  one: &text words\n  two: '<<'\n", True)):        # a mark nobody refers to, and plain text
+            with self.subTest(lines=lines), patch.object(
+                    yaml.SafeLoader, "construct_document", autospec=True, side_effect=yaml.SafeLoader.construct_document) as build:
+                parsed = _parse_frontmatter(f"{top}{lines}---\n")
+                self.assertEqual((built, built), (build.called, not isinstance(parsed, str)), parsed)
+        self.assertEqual({"one": "words", "two": "<<"}, parsed[0]["metadata"])
 
     def test_literal_block_description_is_normalized_and_admitted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

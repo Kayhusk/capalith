@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers import process_running, set_access
+from tests.helpers import exchange_deadline_when, process_running, set_access
 
 import contextlib
 import io
@@ -42,12 +42,13 @@ def call(body, *, timeout, **context):
             f.write("unbounded output consumed")
         time.sleep(30)
     if mode == "timeout":
-        with open(context["pid"], "w") as f:
+        with open(context["pid"] + ".part", "w") as f:
             f.write(str(os.getpid()))
-        time.sleep(30)
-    if mode == "transport_timeout":
-        time.sleep(timeout)
-        time.sleep(.05)  # model the native client's timeout accounting work
+        os.replace(context["pid"] + ".part", context["pid"])
+        time.sleep(120)
+        with open(context["accounted"], "w") as f:
+            f.write("slept to the end")
+    if mode == "transport_timeout":  # as if the whole `timeout` had passed: the native client records it, then raises
         with open(context["accounted"], "w") as f:
             f.write("timeout recorded")
         raise TimeoutError
@@ -125,7 +126,10 @@ class RankingTests(unittest.TestCase):
             self.assertIn(str(cache), error)
             self.assertIn("warning", payload["ranking"])
             output, diagnostics = io.StringIO(), io.StringIO()
-            self.assertEqual(0, command(["--db", str(store.path)], io.StringIO("common"), output, diagnostics))
+            patient = root / "settings.toml"             # the default 2 seconds are not what is tested here
+            patient.write_text("[suggestion]\ntimeout_seconds = 60\n")
+            set_access(patient, 0o600)
+            self.assertEqual(0, command(["--db", str(store.path), "--config", str(patient)], io.StringIO("common"), output, diagnostics))
             self.assertEqual("", output.getvalue())
             self.assertIn(str(cache), diagnostics.getvalue())
             self.assertIn("protected Windows ACL" if os.name == "nt" else "chmod go-w", diagnostics.getvalue())
@@ -154,7 +158,7 @@ class RankingTests(unittest.TestCase):
             self.assertEqual(calls, (root / "calls").read_bytes())
 
     def test_excess_worker_output_is_stopped_before_it_is_all_consumed(self):
-        with self.setup_search("flood_output", timeout=.5) as (root, store, _, _):
+        with self.setup_search("flood_output", timeout=60) as (root, store, _, _):
             result = store.discover("common")
             self.assertFalse((root / "accounted").exists(), "worker must be killed before an oversized output is consumed")
             self.assertEqual({"path": "free", "reason": "provider_error"}, result["ranking"])
@@ -258,8 +262,12 @@ class RankingTests(unittest.TestCase):
             self.assertFalse((root / "calls").exists())
 
     def test_transport_timeout_gets_grace_to_record_usage_before_worker_kill(self):
-        with self.setup_search("transport_timeout", timeout=.5) as (root, store, _, _):
+        from capalith import ranking
+        with self.setup_search("transport_timeout", timeout=60) as (root, store, _, _), \
+                patch.object(ranking, "_exchange", wraps=ranking._exchange) as exchange:
             result = store.discover("common")
+            _command, payload, _environment, kill_at, _limit = exchange.call_args.args
+            self.assertEqual(json.loads(payload)["deadline"] + ranking.load_policy()["worker_grace_seconds"], kill_at)
             self.assertEqual({"path": "free", "reason": "provider_timeout"}, result["ranking"])
             self.assertTrue((root / "accounted").is_file(), "the transport must finish timeout accounting before a forced kill")
             self.assertEqual("timeout recorded", (root / "accounted").read_text())
@@ -358,10 +366,13 @@ class RankingTests(unittest.TestCase):
                 self.assertNotIn("private transport detail", json.dumps(actual))
 
     def test_timeout_kills_and_reaps_worker_and_returns_free_ranking(self):
-        with self.setup_search("timeout", timeout=.5) as (root, store, _, _):
+        with self.setup_search("timeout", timeout=60) as (root, store, _, _), \
+                exchange_deadline_when((root / "pid").exists) as asked:      # out of time while the provider hangs
             started = time.monotonic()
             result = store.discover("common")
-            self.assertLess(time.monotonic() - started, 2)
+            self.assertEqual(1, len(asked))
+            self.assertTrue(started + 61 <= asked[0] <= time.monotonic() + 61, "the timeout and one second of grace")
+            self.assertFalse((root / "accounted").exists(), "the worker is killed, not waited for")
             self.assertEqual({"path": "free", "reason": "provider_timeout"}, result["ranking"])
             pid = int((root / "pid").read_text())
             self.assertFalse(process_running(pid))

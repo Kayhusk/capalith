@@ -363,7 +363,8 @@ def _validate_answer(answer: dict) -> None:
     """The agent-facing answer: shape, wording and the redirect switch."""
     if answer["detail"] not in ("short", "full"):
         raise SettingsError("settings_error: answer.detail must be short or full")
-    for key, minimum in (("default_limit", 1), ("summary_chars", 20), ("max_matched_words", 0), ("max_redirects", 0), ("max_chars", 0),
+    for key, minimum in (("default_limit", 1), ("summary_chars", 20), ("skipped_path_chars", 20), ("max_matched_words", 0),
+                         ("max_redirects", 0), ("max_redirect_lookups", 0), ("max_chars", 0),
                          ("min_word_length", 1), ("good_min_terms", 1), ("refusal_min_terms", 1), ("common_description_min_skills", 1)):
         if answer[key] < minimum:
             raise SettingsError(f"settings_error: answer.{key} must be at least {minimum}")

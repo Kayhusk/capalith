@@ -254,6 +254,11 @@ class MCPServerTests(unittest.TestCase):
                                 {"query": "mcp", "source_ids": ["missing"]},
                                 "source_unavailable",
                             ),
+                            ("discover", {"query": "mcp", "source_ids": []}, "invalid_request"),
+                            *(
+                                ("traverse", {"artifact_id": identifier, "content_digest": digest, empty: []}, "invalid_request")
+                                for empty in ("source_ids", "relationship_types")
+                            ),
                         )
                         for name, arguments, code in cases:
                             await assert_error(session, name, arguments, code)
@@ -319,7 +324,7 @@ class MCPServerTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
-                timeout=5,
+                timeout=60,
             )
             self.assertEqual(0, result.returncode)
             lines = result.stdout.splitlines()

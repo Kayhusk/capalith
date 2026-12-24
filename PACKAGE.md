@@ -2,7 +2,15 @@
 
 Capalith is a local-first catalog for portable Agent Skills. It locates supported host skill sources, indexes their bundles, searches stored skill files, and follows declared relationships through MCP over stdio.
 
-Version 0.2.4 supports native Windows and Linux on x86_64 and macOS on Apple silicon with Python 3.11 or 3.12. CI checks the full platform-appropriate suite, pinned dependencies and actual default-model download and embedding. Install the wheel from the [0.2.4 GitHub pre-release](https://github.com/Kayhusk/capalith/releases/tag/v0.2.4); PyPI publication is pending. See the [platform coverage and limits](https://github.com/Kayhusk/capalith/blob/main/README.md#connect-and-use). Manual installation and live client connection are not established by CI.
+Version 0.3.0 is public beta software for native Windows and Linux on x86_64 and macOS on Apple silicon with Python 3.11 or 3.12. Install it in an isolated tool environment with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```bash
+uv tool install --python 3.11 capalith
+```
+
+Then run `capalith-model provision` and connect your agent using the [full installation steps](https://github.com/Kayhusk/capalith/blob/main/README.md#full-installation). The [version and upgrade policy](https://github.com/Kayhusk/capalith/blob/main/README.md#versions-and-upgrades) explains which releases may change settings or catalogs.
+
+CI is configured to check the full platform-appropriate suite, pinned dependencies and actual default-model download and embedding. Its README install checks use clean homes, Claude Code's real stdio handshake, Codex registration and a search through the installed MCP server. See the [current platform results and limits](https://github.com/Kayhusk/capalith/blob/main/README.md#connect-and-use). These checks do not establish a live model choosing a tool, desktop PATH behavior, macOS Gatekeeper, Windows SmartScreen, Intel Mac, Windows ARM, network filesystem behavior, cross-platform performance or a person completing installation.
 
 The full package installs three console commands and includes the semantic-search dependencies:
 

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0 (2026-12-24)
+
+- Prepare a public beta with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds two optional settings, `answer.max_redirect_lookups` and `answer.skipped_path_chars`, and no new catalog format beyond 0.2.4: upgrade every program that shares a settings file before you use them, because earlier versions refuse keys they don't know. Follow the earlier upgrade notes if you are coming from an older version.
+- Add checks that install the README's published wheel and the built candidate in separate clean homes, provision and verify the model, connect Claude Code, register Codex and search example skills through the installed server. They require no login or API key. They passed on GitHub's hosted Linux, macOS (macos-15) and Windows runners, and the full suite passed on macOS arm64 with Python 3.11 and 3.12. Desktop installation and a model choosing a tool remain outside this proof.
+- Keep the README on the labelled, published 0.2.4 install until 0.3.0 is available. The package description is ready for its PyPI reader; the README switches to that command only after publication is verified.
+
+### Fixed
+
+- Search stays fast when a skill's description contains long runs of spaces or line breaks. Before, one such description could make a search, and the server with it, stop answering.
+- When the search model is dropped after its idle time, memory is handed back through the C library already in use, on Linux only. Capalith no longer asks the system for a library file by name, on any platform.
+- The catalog file, the ranking cache file and any journal files beside them now get the same owner and write check as their folder. If others can write to one, Capalith refuses it with `catalog_file_untrusted`, names the file and gives the `chmod` that closes it. If another account may have changed the file, move it away and index again instead.
+- A `.git`, `.hg` or `.svn` folder or file inside a skill is no longer indexed, so a skill installed with `git clone`, for example, no longer brings its remote address and history into the catalog. Cloned skills get a new digest once. Catalogs made by earlier versions keep the old copies: if a clone address held a password or token, delete the catalog file and index again.
+- One link or unreadable file inside a skill no longer stops every other skill from being found. That skill is left out, and the search answer gives the reason and then the path, in quotes and shortened to `answer.skipped_path_chars` characters. This line counts in `answer.max_chars`, and so does the one about a missing search model. `config_show` lists every skill left out, and `capalith scan` now reports them under `skipped`. `capalith source review` lists them apart from skills that are gone.
+- A folder that cannot be read no longer stops every skill when a link leads to it, or when it is the skill folder of another host. It is left out and named. The same goes for a folder whose path is not valid UTF-8, which Linux allows. A folder you add yourself must still be usable.
+- A skill whose front matter is not valid is now named in the same places, with what to correct. Before, it was missing from search without a word. The usual case is a colon in the description: put the description in quotes. Front matter that repeats values with a YAML alias (`*name`) or a merge key (`<<`) is no longer accepted: write the values themselves. A skill of that kind in an existing catalog stays searchable until its files change.
+- A description with a JSON-style escaped emoji is read as that emoji. A broken escape makes only its own skill unusable.
+- Git sources start Git by its full path, found in the absolute folders of `PATH`. They also work with Git older than 2.36, such as the one in Ubuntu 22.04; the oldest that works is 2.29.
+- In a project's own skill folders, a link is followed only when it stays inside the project or leads into your own skill folders. Any other is skipped with a warning that names it. If your project links to skills kept elsewhere, add that folder with `--extra-source`.
+- `--source` now follows links to skill folders, as `--extra-source` already did. `source_paths` does not follow a link that leads outside its folders, but the search answer now names it.
+- The search model's library, ONNX Runtime, reports usage to its maker by default. Capalith now turns that off before the library loads.
+- The one-time model download no longer sends a saved Hugging Face login, and the pinned certifi is updated to 2026.11.20.
+- Without the search model, answers now say that only words were compared and name `capalith-model provision`. Before, they could say flatly that no skill fits.
+- `capalith-model provision` adds the missing files to an incomplete model folder. Before, it stopped at the first one. It never replaces a file: it names one that fails its check, for you to move away.
+- Folders with many hundreds of skills can be indexed from a normal terminal: Capalith raises its own open-file limit as far as the system allows.
+- A skill that requires very many others no longer slows a search out of proportion.
+- Neither does a description that points to very many other skills with "for X use Y". A search looks up at most five such names, or as many as the new setting `answer.max_redirect_lookups` says.
+- An empty `source_ids` or `relationship_types` list is refused as `invalid_request`. Before, an empty `source_ids` made `discover` answer that no skill fits.
+
 ## 0.2.4 (2026-12-20)
 
 - CLI input, hints and diagnostics use UTF-8 independently of the process locale, including Windows pipes. Unicode envelope reply markers and skill descriptions are preserved; malformed UTF-8 task input remains a redacted input diagnostic. Text-mode test subprocesses also select UTF-8 explicitly.

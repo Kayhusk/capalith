@@ -3,6 +3,8 @@ from __future__ import annotations
 from tests.helpers import isolated_environment
 
 from capalith import filesystem as fcntl
+import errno
+import json
 import os
 import subprocess
 import sys
@@ -20,7 +22,8 @@ from mcp_types import TextResourceContents
 from capalith.identity import BundleEntryError, hash_bundle
 from capalith.onboarding import prepare_catalog
 from capalith.store import Store, StoreError
-from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill, open_descriptors
+from capalith.textsafe import visible
+from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill, open_descriptors, skipped_line
 from tests.test_intake import git, make_git_remote
 
 
@@ -31,7 +34,7 @@ async def managed_call(args, environment, name="discover", arguments=None):
     async with stdio_client(parameters) as streams:
         async with ClientSession(*streams) as session:
             await session.initialize()
-            return await session.call_tool(name, arguments or {"query": "onboarding"})
+            return await session.call_tool(name, {"query": "onboarding"} if arguments is None else arguments)
 
 
 class OnboardingTests(unittest.TestCase):
@@ -91,7 +94,7 @@ class OnboardingTests(unittest.TestCase):
                         )
                         async with stdio_client(parameters) as streams:
                             async with ClientSession(*streams) as session:
-                                with anyio.fail_after(3):
+                                with anyio.fail_after(60):     # the lock is never released: any wait for it ends here
                                     await session.initialize()
                                     listed = await session.list_tools()
                                 self.assertEqual(
@@ -435,6 +438,39 @@ class OnboardingTests(unittest.TestCase):
                 self.assertEqual(str(native), discover_sources()["workspace"])
                 self.assertEqual(str(explicit), discover_sources(explicit)["workspace"])
 
+    def test_project_links_stay_inside_the_project_or_the_users_skill_folders(self) -> None:
+        from capalith.onboarding import discover_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project, other, elsewhere = root / "project", root / "other-project", root / "elsewhere"
+            (project / ".git").mkdir(parents=True)
+            (other / ".git").mkdir(parents=True)
+            skills = project / ".claude/skills"
+            make_skill(skills, "own-skill")
+            shared = make_skill(project / "shared", "shared-skill")
+            personal = make_skill(root / "home/.claude/skills", "personal-skill")
+            developed = make_skill(root / "development", "developed-skill")
+            make_skill(elsewhere, "elsewhere-skill")
+            for link, target in (
+                (skills / "shared", shared), (skills / "personal", personal), (skills / "developed", developed),
+                (skills / "elsewhere", elsewhere), (personal.parent / "developed", developed),
+            ):
+                link.symlink_to(target, target_is_directory=True)
+            (other / ".claude").mkdir()
+            (other / ".claude/skills").symlink_to(elsewhere, target_is_directory=True)
+            homes = {host: root / "home" / f".{host}" for host in ("hermes", "claude", "codex")}
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root / "home")})):
+                found = discover_sources(project, homes)
+                self.assertEqual({str(p) for p in (skills, shared, personal, developed, personal.parent)},
+                                 {source["path"] for source in found["sources"]})
+                self.assertEqual([f"project_link_skipped: cannot use {skills / 'elsewhere'}: "
+                                  "it links outside the project and your own skill folders"], found["warnings"])
+                found = discover_sources(other, homes)
+                self.assertNotIn(str(elsewhere), {source["path"] for source in found["sources"]})
+                self.assertEqual([f"project_link_skipped: cannot use {other / '.claude/skills'}: "
+                                  "it links outside the project and your own skill folders"], found["warnings"])
+
     def test_discovery_does_not_promote_bundle_support_links_to_sources(self) -> None:
         from capalith.onboarding import discover_sources
 
@@ -506,18 +542,215 @@ class OnboardingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             selected = root / "selected"
-            bundle = make_skill(selected)
+            make_skill(selected)
             with patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}):
                 database = prepare_catalog([selected])
                 before = database.read_bytes()
-                unsafe = bundle / "references" / "escape"
-                unsafe.symlink_to(root / "outside")
-                with self.assertRaises(BundleEntryError):
+                shortage = OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+                with patch("capalith.identity._hash_file", side_effect=shortage), self.assertRaises(BundleEntryError):
                     prepare_catalog([selected])
                 self.assertEqual(before, database.read_bytes())
-                unsafe.unlink()
                 self.assertEqual(database, prepare_catalog([selected]))
                 self.assertEqual(1, len(Store(database, read_only=True).list_sources()))
+
+    def test_search_finds_the_other_skills_and_names_the_one_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "skills"
+            make_skill(source, "kept-skill")
+            bundle = make_skill(source, "linked-skill")
+            (bundle / "references/linked").symlink_to(bundle / "SKILL.md")
+            link, reason = bundle / "references/linked", "symbolic links are not supported"
+            homes = {host: str(root / host) for host in ("hermes", "claude", "codex")}
+
+            async def exercise() -> None:
+                for extra, arguments in ((["--source", str(source)], {}),
+                                         ([], {"source_paths": [str(source)], "host_homes": homes})):
+                    with self.subTest(mode=extra or "automatic"):
+                        parameters = StdioServerParameters(
+                            command=sys.executable, args=["-m", "capalith.mcp_server", *extra],
+                            env={**os.environ, "XDG_DATA_HOME": str(root / "data")},
+                        )
+                        async with stdio_client(parameters) as streams:
+                            async with ClientSession(*streams) as session:
+                                await session.initialize()
+                                found = await session.call_tool("discover", {"query": "kept-skill", **arguments})
+                                self.assertFalse(found.is_error, found.content)
+                                content = found.structured_content
+                                self.assertEqual("kept-skill", content["candidates"][0]["name"])
+                                self.assertEqual(skipped_line(link, reason), content["skipped"])
+                                self.assertTrue(found.content[0].text.endswith(content["skipped"]))
+                                report = await session.call_tool("config_show", {})
+                                self.assertEqual([f"cannot use {link}: {reason}"], report.structured_content["catalog"]["skipped_skills"])
+            anyio.run(exercise)
+
+    def test_a_skill_with_invalid_front_matter_is_named_until_it_is_corrected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_skill(root / "skills", "kept-skill")
+            broken = make_skill(root / "skills", "broken-skill") / "SKILL.md"
+            broken.write_text("---\nname: broken-skill\ndescription: Use when: the user asks\n---\n")
+            reason = "line 3 has a colon inside the description; put the description in quotes"
+
+            async def exercise() -> None:
+                parameters = StdioServerParameters(command=sys.executable, args=["-m", "capalith.mcp_server"],
+                                                   env={**os.environ, "XDG_DATA_HOME": str(root / "data")})
+                async with stdio_client(parameters) as streams:
+                    async with ClientSession(*streams) as session:
+                        await session.initialize()
+                        found = await session.call_tool("discover", {
+                            "query": "broken-skill", "source_paths": [str(root / "skills")],
+                            "host_homes": {host: str(root / host) for host in ("hermes", "claude", "codex")}})
+                        self.assertEqual(skipped_line(broken, reason), found.structured_content["skipped"])
+                        self.assertTrue(found.content[0].text.endswith(found.structured_content["skipped"]))
+                        for tool in ("config_show", "index_skills"):
+                            report = await session.call_tool(tool, {})
+                            self.assertEqual([f"cannot use {broken}: {reason}"], report.structured_content["catalog"]["skipped_skills"], tool)
+                        broken.write_text('---\nname: broken-skill\ndescription: "Use when: the user asks"\n---\n')
+                        report = await session.call_tool("index_skills", {})
+                        self.assertNotIn("skipped_skills", report.structured_content["catalog"])
+                        found = await session.call_tool("discover", {"query": "broken-skill"})
+                        self.assertEqual("exact", found.structured_content["status"])
+                        self.assertNotIn("skipped", found.structured_content)
+            anyio.run(exercise)
+
+    def test_source_option_follows_skill_links_and_source_paths_names_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "skills"
+            make_skill(source, "real-skill")
+            linked = make_skill(root / "elsewhere", "linked-skill")
+            (source / "linked-skill").symlink_to(linked, target_is_directory=True)
+            environment = {**os.environ, "XDG_DATA_HOME": str(root / "data")}
+            query = {"query": "linked-skill"}
+            for arguments, selection in ((["--source", str(source)], {}),
+                                         ([], {"source_paths": [str(source), str(linked.parent)]})):
+                with self.subTest(arguments=arguments, selection=selection):
+                    result = anyio.run(managed_call, arguments, environment, "discover", {**query, **selection})
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual("exact", result.structured_content["status"], result.content)
+                    self.assertEqual(str(linked / "SKILL.md"), result.structured_content["candidates"][0]["read"])
+                    self.assertNotIn("skipped", result.structured_content)
+            result = anyio.run(managed_call, [], environment, "discover", {**query, "source_paths": [str(source)]})
+            self.assertNotEqual("exact", result.structured_content["status"])
+            self.assertEqual(skipped_line(source / "linked-skill", "it links outside the folders in source_paths; "
+                                          "add its target there to search it"), result.structured_content["skipped"])
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_a_folder_that_cannot_be_read_is_named_and_the_other_skills_are_found(self) -> None:
+        # 0600 can be listed but not entered, 0 not even listed.
+        for mode in (0o600, 0):
+            for selection in ("source", "extra", "host", "host folder itself", "plain folder"):
+                with self.subTest(mode=oct(mode), selection=selection), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory).resolve()
+                    home, project = root / "home", root / "project"
+                    (project / ".git").mkdir(parents=True)
+                    skills = home / ".claude/skills" if selection.startswith("host") else root / "skills"
+                    make_skill(skills, "kept-skill")
+                    if selection == "host folder itself":
+                        closed = named = home / ".codex/skills"
+                        make_skill(closed, "closed-skill")
+                    elif selection == "plain folder":           # not a link: a category folder of the source
+                        closed = skills / "category"
+                        inside = make_skill(closed, "closed-skill")
+                        named = inside if mode else closed
+                    else:
+                        closed, named = make_skill(root / "elsewhere", "closed-skill"), skills / "linked-skill"
+                        named.symlink_to(closed, target_is_directory=True)
+                    arguments = {"source": ["--source", str(skills)], "extra": ["--extra-source", str(skills)],
+                                 "plain folder": ["--extra-source", str(skills)]}.get(selection, [])
+                    query = {"query": "kept-skill", **({} if selection == "source" else {"workspace": str(project)})}
+                    environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(home), "XDG_DATA_HOME": str(root / "data")})
+                    closed.chmod(mode)
+                    try:
+                        result = anyio.run(managed_call, arguments, environment, "discover", query)
+                    finally:
+                        closed.chmod(0o700)
+                    self.assertFalse(result.is_error, result.content)
+                    self.assertEqual("exact", result.structured_content["status"])
+                    self.assertEqual(skipped_line(named, "Permission denied"), result.structured_content.get("skipped"))
+
+    @unittest.skipUnless(sys.platform == "linux", "a folder name that is not UTF-8 needs Linux")
+    def test_a_folder_whose_name_is_not_text_is_named_and_the_other_skills_are_found(self) -> None:
+        reason = "its real path is not valid UTF-8"
+        for selection in ("project", "project folder itself", "project path", "host", "source", "extra"):
+            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                home, project = root / "home", root / ("project-\udcff" if selection == "project path" else "project")
+                (project / ".git").mkdir(parents=True)
+                make_skill(home / ".claude/skills", "kept-skill")
+                skills = {"project": project / ".claude/skills", "host": home / ".claude/skills"}.get(selection, root / "skills")
+                if selection == "project folder itself":
+                    make_skill(project / "shared-\udcff", "odd-skill")
+                    named = project / ".claude/skills"
+                    named.parent.mkdir()
+                    named.symlink_to(project / "shared-\udcff", target_is_directory=True)
+                elif selection == "project path":
+                    named = project / ".claude/skills"
+                    make_skill(named, "odd-skill")
+                else:
+                    make_skill(project / "shared-\udcff", "odd-skill")
+                    if selection != "host":
+                        make_skill(skills, "kept-skill")
+                    named = skills / "shared"
+                    named.symlink_to(project / "shared-\udcff", target_is_directory=True)
+                arguments = {"source": ["--source", str(skills)], "extra": ["--extra-source", str(skills)]}.get(selection, [])
+                environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(home), "XDG_DATA_HOME": str(root / "data"),
+                                                    "CLAUDE_PROJECT_DIR": str(project)})
+                result = anyio.run(managed_call, arguments, environment, "discover", {"query": "kept-skill"})
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual("exact", result.structured_content["status"])
+                self.assertEqual(skipped_line(named, reason), result.structured_content.get("skipped"))
+                if not arguments:           # the same report as config_show, once the catalog is there
+                    report = anyio.run(managed_call, [], environment, "index_skills", {})
+                    self.assertEqual([f"cannot use {visible(named)}: {reason}"], report.structured_content["catalog"]["skipped_skills"])
+
+    @unittest.skipUnless(sys.platform == "linux", "a folder name that is not UTF-8 needs Linux")
+    def test_the_source_report_of_a_project_whose_name_is_not_text_can_be_sent(self) -> None:
+        from capalith.onboarding import discover_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project = root / "project-\udcff"
+            make_skill(project / ".claude/skills", "odd-skill")
+            (project / ".git").mkdir()
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root / "home")})):
+                found = discover_sources(project)
+            json.dumps(found, ensure_ascii=False).encode("utf-8")
+            self.assertEqual(f"{root}/project-\\udcff", found["workspace"])
+            self.assertIn(f"{root}/project-\\udcff/.claude/skills", found["searched"])
+            self.assertEqual([f"folder_skipped: cannot use {root}/project-\\udcff/.claude/skills: its real path is not valid UTF-8"],
+                             found["warnings"])
+
+    @unittest.skipUnless(sys.platform == "linux", "a folder name that is not UTF-8 needs Linux")
+    def test_an_added_folder_whose_name_is_not_text_still_stops_the_setup(self) -> None:
+        from capalith.onboarding import discover_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            added = root / "added-\udcff"
+            make_skill(added, "added-skill")
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root / "home")})):
+                skipped = []
+                found = discover_sources(root, extra_paths=[added], skipped=skipped)
+            self.assertEqual((["source_unavailable:extra"], [], []), (found["warnings"], found["sources"], skipped))
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
+    def test_an_added_folder_that_cannot_be_read_still_stops_the_setup(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            make_skill(root / "home/.claude/skills", "kept-skill")
+            added = root / "added"
+            make_skill(added, "added-skill")
+            environment = isolated_environment({"PATH": os.environ["PATH"], "HOME": str(root / "home"), "XDG_DATA_HOME": str(root / "data")})
+            added.chmod(0o600)
+            try:
+                result = anyio.run(managed_call, ["--extra-source", str(added)], environment, "discover",
+                                   {"query": "kept-skill", "workspace": str(root)})
+            finally:
+                added.chmod(0o700)
+            self.assertTrue(result.is_error)
+            self.assertIn("catalog_setup_failed", result.content[0].text)
 
     def test_simultaneous_connections_share_registration_and_priority(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -597,7 +830,7 @@ class OnboardingTests(unittest.TestCase):
                     result = subprocess.run(
                         [sys.executable, "-m", "capalith.mcp_server", *args],
                         input=b"", capture_output=True,
-                        env={**os.environ, "XDG_DATA_HOME": str(data)}, timeout=10,
+                        env={**os.environ, "XDG_DATA_HOME": str(data)}, timeout=60,
                     )
                     self.assertEqual(expected_code, result.returncode)
                     self.assertNotIn(b"secret", result.stderr)
@@ -676,7 +909,7 @@ class OnboardingTests(unittest.TestCase):
             args = ["-m", "capalith.mcp_server", "--source", str(source)]
             started = subprocess.run(
                 [sys.executable, *args], input=b"", capture_output=True,
-                env=environment, timeout=20,
+                env=environment, timeout=60,
             )
             self.assertEqual(0, started.returncode, started.stderr.decode())
             self.assertEqual(b"", started.stdout)

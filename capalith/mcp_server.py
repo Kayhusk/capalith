@@ -25,10 +25,11 @@ from capalith import __version__
 from capalith.catalog import CatalogError
 from capalith import answer, usage
 from capalith.cli import _configuration_report
-from capalith.onboarding import discover_sources, prepare_catalog
+from capalith.filesystem import raise_open_file_limit
+from capalith.onboarding import discover_sources, links_left_out, prepare_catalog, with_linked_roots
 from capalith.store import Store, StoreError, StoreDirectoryUntrusted, StoreLinkRefused, StoreSchemaNewer
 from capalith.settings import SettingsError, defaults, load_settings, settings_snapshot
-from capalith.textsafe import visible
+from capalith.textsafe import LeftOut, visible
 
 _DIGEST_PATTERN = "^sha256:[0-9a-f]{64}$"
 _SETUP_FAILED = ("catalog_setup_failed: Check selected source paths, Git URL/ref, and writable XDG_DATA_HOME "
@@ -65,8 +66,9 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "source_ids": {
                 "type": "array",
                 "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
                 "uniqueItems": True,
-                "description": "Sources to search, in priority order.",
+                "description": "Sources to search, in priority order. Leave it out to search them all.",
             },
             "limit": {
                 "type": "integer",
@@ -135,12 +137,14 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "source_ids": {
                 "type": "array",
                 "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
                 "uniqueItems": True,
                 "description": "Enabled sources to include, in priority order.",
             },
             "relationship_types": {
                 "type": "array",
                 "items": {"enum": _RELATIONSHIP_TYPES},
+                "minItems": 1,
                 "uniqueItems": True,
                 "description": "Relationship types to follow.",
             },
@@ -289,7 +293,7 @@ def _failure(code: str) -> types.CallToolResult:
     )
 
 
-def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[str, object]:
+def _store_call(database: Path, name: str, arguments: dict[str, Any], skipped: Sequence[LeftOut] = ()) -> dict[str, object]:
     if name == "config_show":
         return _configuration_report(database)
 
@@ -307,7 +311,10 @@ def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[st
             values["limit"] = min(settings["answer"]["default_limit"], settings["search"]["default_limit"])
         started = time.perf_counter()
         result = store.discover(**values)
-        shaped = answer.shape(store, result, detail, values.get("source_ids"))
+        note = answer.skipped_note(skipped)
+        shaped = answer.shape(store, result, detail, values.get("source_ids"), note=note)
+        if note:
+            shaped["skipped"] = note
         usage.record_search("discover", started, result)
         return shaped
     if name == "inspect":
@@ -317,8 +324,9 @@ def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[st
 
 def create_server(
     database: Path | None = None, *, managed: bool = False, extra_paths: Sequence[Path] = (),
-    prepare: Callable[[], Path] | None = None,
+    prepare: Callable[[], Path] | None = None, skipped: list[LeftOut] | None = None,
 ) -> Server[Any]:
+    """`skipped` is the list a deferred `prepare` fills with the skills it left out."""
     if extra_paths and (database is not None or managed):
         raise ValueError("extra sources require automatic source discovery")
     if any(not path.is_absolute() for path in extra_paths):
@@ -326,6 +334,7 @@ def create_server(
     if prepare is not None and (not managed or database is not None):
         raise ValueError("deferred preparation requires an unprepared managed catalog")
     agent_managed = database is None and not managed
+    skipped = [] if skipped is None else skipped
     setup_error: str | None = None
     preparing = False
     catalog_lock = anyio.Lock()
@@ -380,6 +389,8 @@ def create_server(
     def catalog_report(value: dict[str, Any], current: Path | None, state: str) -> dict[str, Any]:
         value["catalog"] = {"database_path": str(current) if current else None,
                             "mode": "agent_managed" if agent_managed else "managed", "state": state}
+        if current is not None and skipped:
+            value["catalog"]["skipped_skills"] = list(skipped)
         refresh = "context_change_only" if agent_managed else "first_catalog_call_per_connection"
         value["automatic_behavior"] = ({"source_discovery": "documented_host_locations",
                                         "source_scan": "first_discover_or_context_change_or_index_skills",
@@ -468,11 +479,12 @@ def create_server(
                         selected_extras = extras
                         database = None
                         setup_attempted = True
+                        skipped.clear()
                         searched = None
                         preparing = True
                         try:
                             if roots is None:
-                                discovery = await run_sync(lambda: discover_sources(selected_workspace, selected_homes, selected_extras))
+                                discovery = await run_sync(lambda: discover_sources(selected_workspace, selected_homes, selected_extras, skipped=skipped))
                                 warnings = discovery["warnings"]
                                 assert isinstance(warnings, list)
                                 if "source_unavailable:extra" in warnings:
@@ -481,9 +493,14 @@ def create_server(
                                 discovered = discovery["sources"]
                                 assert isinstance(discovered, list)
                                 roots = [Path(s["path"]) for s in discovered]
+                            else:
+                                chosen = roots
+                                skipped.extend(await run_sync(lambda: links_left_out(chosen)))
                             if not roots:
-                                return _failure(_no_sources_text(searched))
-                            database = await run_sync(lambda: prepare_catalog(roots))
+                                # Without a catalog, config_show lists what was left out among its discovery warnings.
+                                note = answer.skipped_note(skipped, "source_discovery.warnings")
+                                return _failure(_no_sources_text(searched) + (f" {note}" if note else ""))
+                            database = await run_sync(lambda: prepare_catalog(roots, skipped=skipped))
                         except (StoreSchemaNewer, StoreLinkRefused, StoreDirectoryUntrusted) as error:
                             return _failure(str(error))        # fixed texts: two numbers, or the owner's own link, escaped
                         except Exception:
@@ -510,7 +527,7 @@ def create_server(
                 if active_database is None and not (managed and name == "config_show"):
                     return _failure("index_required")
                 value = await run_sync(lambda: _configuration_report(None) if active_database is None
-                                       else _store_call(active_database, name, arguments))
+                                       else _store_call(active_database, name, arguments, skipped))
             if name == "config_show" and managed:
                 value = catalog_report(value, database, "ready" if database else "setup_failed" if setup_error else "not_indexed")
             return _success(value)
@@ -563,9 +580,9 @@ def create_server(
 
 async def _serve(
     database: Path | None, managed: bool = False, extra_paths: Sequence[Path] = (),
-    prepare: Callable[[], Path] | None = None,
+    prepare: Callable[[], Path] | None = None, skipped: list[LeftOut] | None = None,
 ) -> None:
-    server = create_server(database, managed=managed, extra_paths=extra_paths, prepare=prepare)
+    server = create_server(database, managed=managed, extra_paths=extra_paths, prepare=prepare, skipped=skipped)
     async with stdio_server() as (read_stream, write_stream):
         incoming_send, incoming_receive = anyio.create_memory_object_stream[Any](0)
 
@@ -634,9 +651,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if any(not path.is_absolute() for path in arguments.extra_source):
         parser.error("--extra-source requires an absolute path")
     try:
+        raise_open_file_limit()
         database = Path(os.path.abspath(arguments.db)) if arguments.db else None
-        prepare = (lambda: prepare_catalog(arguments.source or (), arguments.git or ())) if managed else None
-        anyio.run(_serve, database, managed, arguments.extra_source, prepare)
+        skipped: list[LeftOut] = []
+        prepare = (lambda: prepare_catalog(with_linked_roots(arguments.source or (), skipped), arguments.git or (), skipped=skipped)) if managed else None
+        anyio.run(_serve, database, managed, arguments.extra_source, prepare, skipped)
     except Exception:
         print("internal_error", file=sys.stderr)
         return 1

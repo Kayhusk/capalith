@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 from capalith import filesystem as fs
 import re
@@ -7,6 +8,7 @@ import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from capalith.catalog import CatalogError, extract_catalog
@@ -18,15 +20,16 @@ from capalith.identity import (
     _list_directory,
     _metadata,
     _require_directory,
+    _unreadable,
     artifact_id,
 )
 from capalith.store import ArtifactObservation, GitRevision, Source, Store, StoreError
 from capalith.settings import load_settings, settings_operation
+from capalith.textsafe import LeftOut
 
 _OpenBundle = tuple[str, int, _Metadata]
 _Discovery = tuple[Path, list[int], tuple[_OpenBundle, ...]]
-_GIT_PREFIX = (
-    "git",
+_GIT_OPTIONS = (
     "-c",
     "protocol.allow=never",
     "-c",
@@ -45,6 +48,7 @@ class ScanResult:
     source_id: str
     observed: int
     absent: int
+    skipped: tuple[str, ...] = ()      # one line per skill or folder left out: its path and why
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,7 @@ class GitReviewReport:
     added: tuple[str, ...]
     changed: tuple[str, ...]
     absent: tuple[str, ...]
+    skipped: dict[str, str]            # still in the repository but not usable: the skill's path and why
 
 
 def _observe_bundle(
@@ -77,6 +82,34 @@ def _observe_bundle(
     )
 
 
+def _skip_reason(folder: Path, error: Exception) -> LeftOut:
+    """Why one skill or folder is left out. A shortage in this process says nothing about that skill, so it still raises."""
+    cause = error if isinstance(error, OSError) else error.__cause__
+    if isinstance(cause, OSError) and cause.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM):
+        raise error
+    if isinstance(error, OSError):
+        error = _unreadable(folder, error)
+    if isinstance(error, BundleEntryError) and error.left_out is not None:
+        return error.left_out
+    # The text of a system error can hold a file name: that belongs in the full line, not in the reason.
+    reason = cause.strerror or "it could not be read" if isinstance(cause, OSError) else str(error)
+    return LeftOut.of(folder, reason, f"cannot use {folder}: {error}")
+
+
+@lru_cache(maxsize=1)
+def _git_program(path: str, name: str) -> str:
+    """The full path of Git, from the absolute folders of PATH only.
+
+    A bare name, or shutil.which on Windows, would also be looked up in the folder the server was started in.
+    A folder that cannot be read is passed over: os.path.isfile answers False there, Path.is_file raises.
+    """
+    for entry in path.split(os.pathsep):
+        program = Path(entry.strip('"')) / name
+        if program.is_absolute() and os.path.isfile(program) and os.access(program, os.X_OK):
+            return str(program)
+    raise StoreError("Git was not found in the absolute folders of PATH; Git sources need it")
+
+
 def _run_git(
     arguments: list[str],
     environment: dict[str, str],
@@ -85,9 +118,10 @@ def _run_git(
     *,
     stdout_descriptor: int | None = None,
 ) -> bytes:
+    program = _git_program(environment["PATH"], "git.exe" if fs.WINDOWS else "git")
     try:
         result = subprocess.run(
-            [*_GIT_PREFIX, *arguments],
+            [program, *_GIT_OPTIONS, *arguments],
             check=False,
             stdout=(
                 subprocess.PIPE if stdout_descriptor is None else stdout_descriptor
@@ -106,7 +140,8 @@ def _run_git(
 @settings_operation
 def _stage_git_source(
     source: Source,
-) -> tuple[GitRevision, tuple[ArtifactObservation, ...]]:
+) -> tuple[GitRevision, tuple[ArtifactObservation, ...], dict[str, str]]:
+    """The fetched revision, its skills, and why each skill that was left out can't be used, by its path."""
     timeouts = load_settings()["git"]
     requested_ref = source.requested_ref
     if (
@@ -222,7 +257,6 @@ def _stage_git_source(
                 "-r",
                 "-z",
                 "--full-tree",
-                "--format=%(objectmode) %(objecttype) %(objectname)%x09%(path)",
                 resolved_commit,
             ],
             environment,
@@ -280,8 +314,11 @@ def _stage_git_source(
             for mode, _object_id, path_parts in tree_records
             if mode in (b"120000", b"160000")
         )
-        if any(path_parts[-1] == "SKILL.md" for path_parts in unsupported_paths):
-            raise StoreError("Git skill contains a symbolic link or submodule")
+
+        def link_reason(path_parts: tuple[str, ...]) -> LeftOut:
+            return LeftOut.of(f"{'/'.join(path_parts)} in {source.locator}", "symbolic links and submodules are not supported")
+
+        skipped = {"/".join(parts[:-1]) or ".": link_reason(parts) for parts in unsupported_paths if parts[-1] == "SKILL.md"}
 
         materialized = staging / "materialized"
         materialized_descriptors: list[int] = []
@@ -361,14 +398,18 @@ def _stage_git_source(
 
         root, descriptors, bundles = _discover(materialized)
         try:
-            for bundle_path, _descriptor, _root_metadata in bundles:
-                bundle_parts = () if bundle_path == "." else tuple(bundle_path.split("/"))
-                if any(
-                    len(path_parts) > len(bundle_parts)
+            kept: list[_OpenBundle] = []
+            for bundle in bundles:
+                bundle_parts = () if bundle[0] == "." else tuple(bundle[0].split("/"))
+                unsupported = next((
+                    path_parts for path_parts in unsupported_paths
+                    if len(path_parts) > len(bundle_parts)
                     and path_parts[: len(bundle_parts)] == bundle_parts
-                    for path_parts in unsupported_paths
-                ):
-                    raise StoreError("Git skill contains a symbolic link or submodule")
+                ), None)
+                if unsupported is None:
+                    kept.append(bundle)
+                else:
+                    skipped[bundle[0]] = link_reason(unsupported)
             observations = tuple(
                 _observe_bundle(
                     source.id,
@@ -382,13 +423,17 @@ def _stage_git_source(
                         if mode == b'100755' and parts[:len(prefix)] == prefix
                     ),
                 )
-                for bundle_path, descriptor, root_metadata in bundles
+                for bundle_path, descriptor, root_metadata in kept
                 for prefix in [() if bundle_path == '.' else tuple(bundle_path.split('/'))]
             )
-            _verify_bundle_paths(root, descriptors[0], bundles)
+            _verify_bundle_paths(root, descriptors[0], tuple(kept))
         finally:
             _close_descriptors(descriptors)
-        return GitRevision(requested_ref, resolved_commit), observations
+        for observation in observations:
+            if observation.catalog.problem:            # stored, but no search can find it
+                file = "SKILL.md" if observation.bundle_path == "." else f"{observation.bundle_path}/SKILL.md"
+                skipped[observation.bundle_path] = LeftOut.of(f"{file} in {source.locator}", observation.catalog.problem)
+        return GitRevision(requested_ref, resolved_commit), observations, skipped
 
 
 def _encoded(value: str, path: Path) -> bytes:
@@ -406,7 +451,9 @@ def _close_descriptors(descriptors: list[int]) -> None:
             pass
 
 
-def _discover(source_root: Path) -> _Discovery:
+def _discover(source_root: Path, skipped: list[LeftOut] | None = None) -> _Discovery:
+    """The skill folders of a source, held open. With `skipped`, an unreadable folder or name below the root is noted
+    there and passed over; without it, or for the root itself, it raises."""
     supplied = Path(source_root)
     descriptors: list[int] = []
     try:
@@ -450,7 +497,14 @@ def _discover(source_root: Path) -> _Discovery:
         while directory_index < len(directories):
             relative, descriptor, initial_metadata = directories[directory_index]
             directory = root if relative == "." else root / relative
-            entries = _list_directory(directory, descriptor)
+            try:
+                entries = _list_directory(directory, descriptor, skipped)
+            except BundleEntryError as error:
+                if skipped is None or relative == ".":
+                    raise
+                skipped.append(_skip_reason(directory, error))
+                directory_index += 1
+                continue
 
             if any(name == "SKILL.md" for name, _encoded_name, _entry in entries):
                 bundles.append((relative, descriptor, initial_metadata))
@@ -460,9 +514,15 @@ def _discover(source_root: Path) -> _Discovery:
                         continue
                     child = name if relative == "." else f"{relative}/{name}"
                     _encoded(child, root / child)
-                    child_descriptor = fs.open(
-                        name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor
-                    )
+                    try:
+                        child_descriptor = fs.open(
+                            name, _DIRECTORY_OPEN_FLAGS, dir_fd=descriptor
+                        )
+                    except OSError as error:
+                        if skipped is None:
+                            raise
+                        skipped.append(_skip_reason(root / child, error))
+                        continue
                     descriptors.append(child_descriptor)
                     child_stat = os.fstat(child_descriptor)
                     _require_directory(root / child, child_stat)
@@ -548,24 +608,28 @@ def _verify_bundle_paths(
 
 def scan_local_source(store: Store, source_id: str) -> ScanResult:
     source = store.get_source(source_id, require_enabled=True)
-    root, descriptors, bundles = _discover(Path(source.locator))
+    skipped: list[LeftOut] = []
+    root, descriptors, bundles = _discover(Path(source.locator), skipped)
     try:
-        observations = tuple(
-            _observe_bundle(
-                source_id,
-                bundle_path,
-                root,
-                descriptor,
-                root_metadata,
-            )
-            for bundle_path, descriptor, root_metadata in bundles
-        )
-        _verify_bundle_paths(root, descriptors[0], bundles)
+        kept: list[_OpenBundle] = []
+        observations: list[ArtifactObservation] = []
+        for bundle in bundles:
+            bundle_path, descriptor, root_metadata = bundle
+            try:
+                observations.append(_observe_bundle(source_id, bundle_path, root, descriptor, root_metadata))
+            except (BundleEntryError, CatalogError) as error:
+                # One skill that can't be read whole is left out and named; the others are still indexed.
+                skipped.append(_skip_reason(root if bundle_path == "." else root / bundle_path, error))
+                continue
+            if observations[-1].catalog.problem:       # stored, but no search can find it
+                skipped.append(LeftOut.of(root / bundle_path / "SKILL.md", observations[-1].catalog.problem))
+            kept.append(bundle)
+        _verify_bundle_paths(root, descriptors[0], tuple(kept))
     finally:
         _close_descriptors(descriptors)
 
-    absent = store.apply_scan(source_id, observations)
-    return ScanResult(source_id, len(observations), absent)
+    absent = store.apply_scan(source_id, tuple(observations))
+    return ScanResult(source_id, len(observations), absent, tuple(dict.fromkeys(skipped)))
 
 
 def scan_git_source(
@@ -573,17 +637,17 @@ def scan_git_source(
 ) -> tuple[ScanResult, GitRevision]:
     source = store.get_source(source_id, require_enabled=True)
     try:
-        revision, observations = _stage_git_source(source)
+        revision, observations, skipped = _stage_git_source(source)
     except (BundleEntryError, CatalogError) as error:
         raise StoreError("could not inspect skill files from Git source") from error
     absent = store.apply_scan(source_id, observations, revision)
-    return ScanResult(source_id, len(observations), absent), revision
+    return ScanResult(source_id, len(observations), absent, tuple(skipped.values())), revision
 
 
 def review_git_source(store: Store, source_id: str) -> GitReviewReport:
     source = store.git_source_snapshot(source_id).source
     try:
-        observed_revision, observations = _stage_git_source(source)
+        observed_revision, observations, skipped = _stage_git_source(source)
     except (BundleEntryError, CatalogError) as error:
         raise StoreError("could not inspect skill files from Git source") from error
 
@@ -603,7 +667,7 @@ def review_git_source(store: Store, source_id: str) -> GitReviewReport:
             if observed_artifacts[path] != stored_artifacts[path]
         )
     )
-    absent = tuple(sorted(stored_artifacts.keys() - observed_artifacts.keys()))
+    absent = tuple(sorted(stored_artifacts.keys() - observed_artifacts.keys() - skipped.keys()))
     stored_commit = (
         stored.revision.resolved_commit if stored.revision is not None else None
     )
@@ -622,4 +686,5 @@ def review_git_source(store: Store, source_id: str) -> GitReviewReport:
         added,
         changed,
         absent,
+        skipped,
     )

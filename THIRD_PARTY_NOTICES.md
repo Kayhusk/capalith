@@ -45,7 +45,7 @@ Sources:
 - Apache-2.0: fastembed 0.8.0, flatbuffers 25.12.19, hf-xet 1.6.0, huggingface-hub 1.29.0, requests 2.34.2, tokenizers 0.23.1.
 - MIT: anyio 4.14.2, charset-normalizer 3.5.1, filelock 3.32.5, h11 0.16.0, loguru 0.7.3, mmh3 5.3.0, onnxruntime 1.29.0, py-rust-stemmers 0.1.8, PyYAML 6.0.3, urllib3 2.7.0.
 - BSD-3-Clause: click 8.5.0, fsspec 2026.7.0, httpcore 1.0.9, httpx 0.28.1, idna 3.19, protobuf 7.36.1.
-- MPL-2.0: certifi 2026.7.22.
+- MPL-2.0: certifi 2026.11.20.
 - MPL-2.0 AND MIT: tqdm 4.70.0.
 - Apache-2.0 OR BSD-2-Clause: packaging 26.3.
 - BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0: numpy 2.4.6.
