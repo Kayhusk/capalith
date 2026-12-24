@@ -442,7 +442,7 @@ python3 -m capalith --db "$DB" scan "$SOURCE_ID"
 python3 -m capalith --db "$DB" source review "$SOURCE_ID"
 ```
 
-Each scan records the requested ref and resolved commit. Later scans of a moving ref keep records of earlier revisions.
+Each scan records the requested ref and resolved commit. Later scans of a moving ref keep records of earlier revisions. `source review` compares the ref with the last scan without storing anything: `absent` lists skills that are gone, and `skipped` lists skills that are still there but cannot be used, each with the reason.
 
 Review fetches the configured ref, compares its commit and skill contents with the last successful scan, and reports any changes without updating the catalog. After upgrading an older database that stores multiple Git revisions for one source, scan that source once before review.
 

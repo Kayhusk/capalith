@@ -61,6 +61,7 @@ class GitReviewReport:
     added: tuple[str, ...]
     changed: tuple[str, ...]
     absent: tuple[str, ...]
+    skipped: dict[str, str]            # still in the repository but not usable: the skill's path and why
 
 
 def _observe_bundle(
@@ -133,7 +134,8 @@ def _run_git(
 @settings_operation
 def _stage_git_source(
     source: Source,
-) -> tuple[GitRevision, tuple[ArtifactObservation, ...], tuple[str, ...]]:
+) -> tuple[GitRevision, tuple[ArtifactObservation, ...], dict[str, str]]:
+    """The fetched revision, its skills, and why each skill that was left out can't be used, by its path."""
     timeouts = load_settings()["git"]
     requested_ref = source.requested_ref
     if (
@@ -310,7 +312,7 @@ def _stage_git_source(
         def link_reason(path_parts: tuple[str, ...]) -> str:
             return visible(f"cannot use {'/'.join(path_parts)} in {source.locator}: symbolic links and submodules are not supported")
 
-        skipped = [link_reason(parts) for parts in unsupported_paths if parts[-1] == "SKILL.md"]
+        skipped = {"/".join(parts[:-1]) or ".": link_reason(parts) for parts in unsupported_paths if parts[-1] == "SKILL.md"}
 
         materialized = staging / "materialized"
         materialized_descriptors: list[int] = []
@@ -401,7 +403,7 @@ def _stage_git_source(
                 if unsupported is None:
                     kept.append(bundle)
                 else:
-                    skipped.append(link_reason(unsupported))
+                    skipped[bundle[0]] = link_reason(unsupported)
             observations = tuple(
                 _observe_bundle(
                     source.id,
@@ -421,7 +423,7 @@ def _stage_git_source(
             _verify_bundle_paths(root, descriptors[0], tuple(kept))
         finally:
             _close_descriptors(descriptors)
-        return GitRevision(requested_ref, resolved_commit), observations, tuple(dict.fromkeys(skipped))
+        return GitRevision(requested_ref, resolved_commit), observations, skipped
 
 
 def _encoded(value: str, path: Path) -> bytes:
@@ -627,13 +629,13 @@ def scan_git_source(
     except (BundleEntryError, CatalogError) as error:
         raise StoreError("could not inspect skill files from Git source") from error
     absent = store.apply_scan(source_id, observations, revision)
-    return ScanResult(source_id, len(observations), absent, skipped), revision
+    return ScanResult(source_id, len(observations), absent, tuple(skipped.values())), revision
 
 
 def review_git_source(store: Store, source_id: str) -> GitReviewReport:
     source = store.git_source_snapshot(source_id).source
     try:
-        observed_revision, observations, _skipped = _stage_git_source(source)
+        observed_revision, observations, skipped = _stage_git_source(source)
     except (BundleEntryError, CatalogError) as error:
         raise StoreError("could not inspect skill files from Git source") from error
 
@@ -653,7 +655,7 @@ def review_git_source(store: Store, source_id: str) -> GitReviewReport:
             if observed_artifacts[path] != stored_artifacts[path]
         )
     )
-    absent = tuple(sorted(stored_artifacts.keys() - observed_artifacts.keys()))
+    absent = tuple(sorted(stored_artifacts.keys() - observed_artifacts.keys() - skipped.keys()))
     stored_commit = (
         stored.revision.resolved_commit if stored.revision is not None else None
     )
@@ -672,4 +674,5 @@ def review_git_source(store: Store, source_id: str) -> GitReviewReport:
         added,
         changed,
         absent,
+        skipped,
     )

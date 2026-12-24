@@ -434,6 +434,7 @@ class CliTests(unittest.TestCase):
                     "added": ["skills/cli-git", "skills/obsolete"],
                     "changed": [],
                     "absent": [],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
@@ -451,6 +452,7 @@ class CliTests(unittest.TestCase):
                     "added": [],
                     "changed": [],
                     "absent": [],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
@@ -500,6 +502,7 @@ class CliTests(unittest.TestCase):
                     "added": [],
                     "changed": [],
                     "absent": [],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )
@@ -526,6 +529,7 @@ class CliTests(unittest.TestCase):
                     "added": ["skills/added"],
                     "changed": ["skills/cli-git"],
                     "absent": ["skills/obsolete"],
+                    "skipped": {},
                 },
                 succeed(self, database, "source", "review", source_id),
             )

@@ -184,6 +184,34 @@ class IntakeTests(unittest.TestCase):
                 for path in ("skills/beta/linked", "skills/gamma/SKILL.md")
             }, set(result.skipped))
 
+    def test_git_review_tells_a_skill_left_out_from_one_that_is_gone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            for name in ("alpha", "beta", "gamma"):
+                make_skill(work / "skills", name)
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skills")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            scan_git_source(store, source.id)
+            target = git("-C", work, "rev-parse", "HEAD:history.txt").stdout.strip().decode()
+            git("-C", work, "update-index", "--add", "--cacheinfo", f"120000,{target},skills/beta/linked")
+            git("-C", work, "rm", "-r", "-q", "--cached", "skills/gamma")
+            git("-C", work, "commit", "-m", "link and remove")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            reason = f"cannot use skills/beta/linked in {remote.as_uri()}: symbolic links and submodules are not supported"
+            report = intake.review_git_source(store, source.id)
+            self.assertEqual(("skills/gamma",), report.absent)
+            self.assertEqual({"skills/beta": reason}, report.skipped)
+            self.assertFalse(report.current)
+            # Once scanned, the skill is still reported as left out, and nothing else is outstanding.
+            self.assertEqual((reason,), scan_git_source(store, source.id)[0].skipped)
+            report = intake.review_git_source(store, source.id)
+            self.assertEqual(((), {"skills/beta": reason}, True), (report.absent, report.skipped, report.current))
+
     def test_git_scan_preserves_committed_bytes_modes_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
