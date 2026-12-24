@@ -318,6 +318,68 @@ class IntakeTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_git_scan_does_not_run_git_in_the_current_folder(self) -> None:
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git, "the Git intake tests require installed Git")
+        git_folder = str(Path(real_git).resolve().parent)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            work, remote = make_git_remote(root)
+            make_skill(work / "skills", "alpha")
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skill")
+            commit = git("-C", work, "rev-parse", "HEAD").stdout.strip().decode()
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            project, control = root / "current project", root / "control"
+            project.mkdir()
+            control.mkdir()
+            planted = project / ("git.exe" if os.name == "nt" else "git")
+            if os.name == "nt":
+                # Windows PowerShell 5.1 compiles a real .exe without a new dependency.
+                # PowerShell 7 does not support ConsoleApplication output.
+                powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                code = root / "marker.cs"
+                code.write_text(
+                    'public class Marker { public static void Main() { '
+                    'System.IO.File.WriteAllText("git-was-run", "ran\\n"); } }',
+                    encoding="utf-8",
+                )
+                subprocess.run(
+                    [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+                     "Add-Type -LiteralPath $env:CAPALITH_TEST_SOURCE "
+                     "-OutputAssembly $env:CAPALITH_TEST_PROGRAM "
+                     "-OutputType ConsoleApplication -ErrorAction Stop"],
+                    env={**os.environ, "CAPALITH_TEST_SOURCE": str(code), "CAPALITH_TEST_PROGRAM": str(planted)},
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+                )
+            else:
+                planted.write_text("#!/bin/sh\nprintf 'ran\\n' > git-was-run\n", encoding="utf-8")
+                planted.chmod(0o755)
+
+            # A positive control proves the planted program really leaves its mark.
+            subprocess.run([str(planted)], cwd=control, check=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+            self.assertEqual(b"ran\n", (control / "git-was-run").read_bytes())
+            previous = Path.cwd()
+            os.chdir(project)
+            try:
+                # Windows searches the current folder even with only absolute PATH entries.
+                # The second case also exercises empty and relative entries on POSIX.
+                for path in (git_folder, os.pathsep.join(("", ".", "relative-tools", git_folder))):
+                    with self.subTest(path=path), patch.dict(os.environ, {"PATH": path}):
+                        try:
+                            result, revision = scan_git_source(store, source.id)
+                        finally:
+                            self.assertFalse((project / "git-was-run").exists(), "the planted Git ran")
+                        self.assertEqual(ScanResult(source.id, 1, 0), result)
+                        self.assertEqual(GitRevision("refs/heads/main", commit), revision)
+                        self.assertEqual(["skills/alpha"], [item["bundle_path"] for item in store.list_artifacts()])
+            finally:
+                os.chdir(previous)
+
     def test_git_scan_ignores_hostile_parent_environment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
