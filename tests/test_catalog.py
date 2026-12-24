@@ -4,12 +4,13 @@ import sqlite3
 from contextlib import closing
 import struct
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
-from capalith.catalog import CatalogError, build_discovery, extract_catalog
+from capalith.catalog import CatalogError, _recommend, build_discovery, extract_catalog
 from capalith.identity import artifact_id, hash_bundle
 from capalith.intake import scan_local_source
 from capalith.store import SCHEMA_VERSION, Store, StoreError
@@ -66,6 +67,22 @@ class CatalogTests(unittest.TestCase):
             for query in ("check-layout", "CHECK-LAYOUT", "check layout"):
                 result = store.discover(query)
                 self.assertEqual("check-layout", result["candidates"][0]["name"])
+
+    def test_a_long_list_of_required_skills_is_resolved_promptly(self) -> None:
+        key = ("artifact", "digest")
+        entry = {"artifact_id": key[0], "content_digest": key[1], "name": "planner", "source_id": "source"}
+        relationships = [
+            {"relationship_type": "requires", "target_name": f"step-{number}", "evidence_line": 4,
+             "evidence_path": "SKILL.md", "metadata_key": "capalith.requires"}
+            for number in range(40000)
+        ]
+        counts = {"missing": {"count": 0}, "invalid": {"count": 0}}
+        started = time.perf_counter()
+        result = _recommend(key, {key: entry}, {"planner": [entry]}, {key: relationships * 2}, counts)
+        self.assertLess(time.perf_counter() - started, 2.0)
+        self.assertEqual("blocked", result["status"])
+        self.assertEqual([f"missing required skill 'step-{number}' declared by 'planner'" for number in range(40000)],
+                         result["uncertainty"])
 
     def test_an_empty_selection_is_refused_rather_than_answered(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

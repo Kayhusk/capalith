@@ -408,12 +408,14 @@ def _recommend(
     reasons = {primary_key: "best search match"}
     requirements: dict[tuple[str, str], list[dict[str, object]]] = {}
     uncertainty = _coverage_uncertainty(coverage)
+    noted = set(uncertainty)
     blocked = bool(coverage["missing"]["count"])
 
     def add_uncertainty(message: str) -> None:
         nonlocal blocked
         blocked = True
-        if message not in uncertainty:
+        if message not in noted:
+            noted.add(message)
             uncertainty.append(message)
 
     def visit(key: tuple[str, str], path: list[tuple[str, str]]) -> None:
@@ -467,8 +469,7 @@ def _recommend(
                 )
             visit(target_key, [*path, key])
         state[key] = 2
-        if key not in order:
-            order.append(key)
+        order.append(key)          # once: a finished skill returns above
 
     visit(primary_key, [])
     selected = set(order)
