@@ -360,13 +360,17 @@ def directory_trust_issue(descriptor: int, *, catalog: bool = False) -> str | No
     """
     if fs.WINDOWS:
         return fs.trust_issue(descriptor, catalog=catalog)
-    directory = os.fstat(descriptor)
-    if directory.st_uid != os.geteuid() and not (catalog and directory.st_uid == 0):
+    return _posix_trust_issue(os.fstat(descriptor), catalog=catalog)
+
+
+def _posix_trust_issue(information: os.stat_result, *, catalog: bool) -> str | None:
+    """The owner and write rule for one directory or catalog file."""
+    if information.st_uid != os.geteuid() and not (catalog and information.st_uid == 0):
         return "belongs to another user"
-    writable = directory.st_mode & 0o022
+    writable = information.st_mode & 0o022
     if writable and not (
-        catalog and not (writable & 0o002) and directory.st_uid != 0
-        and directory.st_uid == os.geteuid() and _private_primary_group(directory.st_gid)
+        catalog and not (writable & 0o002) and information.st_uid != 0
+        and information.st_uid == os.geteuid() and _private_primary_group(information.st_gid)
     ):
         return "can be written by group or others"
     return None
@@ -382,6 +386,17 @@ class StoreDirectoryUntrusted(StoreError):
             ("Choose a folder you own with a protected Windows ACL; select a catalog there with --db, or update storage.data_dir or ranking.cache_dir."
              if fs.WINDOWS else "Choose a folder you own or a protected root-owned folder; select a catalog there with --db, or update storage.data_dir or ranking.cache_dir."),
         ))
+
+
+class StoreFileUntrusted(StoreDirectoryUntrusted):
+    """The same rule and safe diagnostic for the catalog file, or a journal file beside it."""
+
+    def __init__(self, path: Path, why: str, *, owned_by_caller: bool = False) -> None:
+        StoreError.__init__(self, untrusted_path_message(
+            "catalog_file_untrusted", "file", path, why,
+            "chmod go-w {path}" if owned_by_caller and why == "can be written by group or others" else None,
+            "Use a plain file that you own; select another catalog with --db, or update storage.data_dir or ranking.cache_dir.",
+        ) + " If another account may have changed it, move the catalog and its journal files away and index again instead.")
 
 
 class StoreLinkRefused(StoreError):
@@ -772,6 +787,34 @@ class Store:
             os.close(descriptor)
             raise
 
+    def _require_trusted_files(self, parent_descriptor: int, database_descriptor: int) -> None:
+        """Apply the catalog rule to the held catalog file and to any journal file SQLite would read with it."""
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            path = self.path.with_name(self.path.name + suffix)
+            opened: int | None = None
+            try:
+                # On POSIX a journal file is only looked at: closing a second descriptor would drop this process's locks on it.
+                information = (fs.stat(path.name, dir_fd=parent_descriptor, follow_symlinks=False)
+                               if suffix else os.fstat(database_descriptor))
+                if fs.is_link(information) or not stat.S_ISREG(information.st_mode):
+                    raise StoreFileUntrusted(path, "is not a plain file")
+                if fs.WINDOWS:
+                    if suffix:
+                        opened = fs.open(path.name, fs.O_RDONLY | fs.O_CLOEXEC | fs.O_NOFOLLOW, dir_fd=parent_descriptor)
+                    descriptor = database_descriptor if opened is None else opened
+                    issue = fs.trust_issue(descriptor, catalog=True)
+                    owned = fs.owned_by_caller(descriptor)
+                else:
+                    issue = _posix_trust_issue(information, catalog=True)
+                    owned = information.st_uid == os.geteuid()
+                if issue:
+                    raise StoreFileUntrusted(path, issue, owned_by_caller=owned)
+            except FileNotFoundError:
+                continue           # no such journal file, or it was finished and removed meanwhile
+            finally:
+                if opened is not None:
+                    os.close(opened)
+
     def _connect(self, *, check_same_thread: bool = True) -> sqlite3.Connection:
         parent_descriptor: int | None = None
         database_descriptor: int | None = None
@@ -787,6 +830,7 @@ class Store:
             database_stat = os.fstat(database_descriptor)
             if database_stat.st_nlink > 1:
                 raise StoreError("database file cannot have multiple hard links")
+            self._require_trusted_files(parent_descriptor, database_descriptor)
             by_path = _is_macos() or fs.WINDOWS
             folder = _folder_path(parent_descriptor) if by_path else f"/proc/self/fd/{parent_descriptor}"
             target = f"{folder}/{self.path.name}"

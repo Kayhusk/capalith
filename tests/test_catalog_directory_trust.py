@@ -239,6 +239,49 @@ class CatalogDirectoryTrustTests(unittest.TestCase):
         self.assertIn("chmod go-w " + shlex.quote(str(self.folder)), str(raised.exception))
         self.assertFalse(self.database.exists())
 
+    def test_catalog_files_follow_the_folder_policy_and_name_the_fix(self):
+        import shlex
+        Store(self.database).initialize()
+        self.folder.chmod(0o755)
+        contents = self.database.read_bytes()
+        journal = self.database.with_name(self.database.name + "-journal")
+        for path in (self.database, journal):
+            for read_only in (False, True):
+                with self.subTest(file=path.name, read_only=read_only):
+                    if path == journal:
+                        journal.write_bytes(b"")
+                    for mode in (0o602, 0o666):
+                        path.chmod(mode)
+                        before = open_descriptors()
+                        with self.assertRaises(StoreError) as raised:
+                            Store(self.database, read_only=read_only).list_sources()
+                        self.assertTrue(str(raised.exception).startswith(
+                            f"catalog_file_untrusted: file: {path} can be written by group or others. "
+                            f"Fix: chmod go-w {shlex.quote(str(path))}"), str(raised.exception))
+                        self.assertEqual(before, open_descriptors())
+                        self.assertEqual(contents, self.database.read_bytes())
+                    path.chmod(0o644)
+                    self.assertEqual([], Store(self.database, read_only=read_only).list_sources())
+
+    def test_catalog_files_need_a_trusted_owner_and_a_plain_file(self):
+        Store(self.database).initialize()
+        with foreign_directory(self.database), self.assertRaisesRegex(StoreError, "belongs to another user") as raised:
+            Store(self.database).list_sources()
+        self.assertNotIn("chmod", str(raised.exception))
+        with directory_owner(self.database, 0):
+            self.assertEqual([], Store(self.database, read_only=True).list_sources())
+        self.database.with_name(self.database.name + "-journal").symlink_to(self.root / "elsewhere")
+        with self.assertRaisesRegex(StoreError, "-journal is not a plain file"):
+            Store(self.database).list_sources()
+
+    def test_group_writable_catalog_files_need_a_private_primary_group(self):
+        Store(self.database).initialize()
+        self.database.chmod(0o664)
+        with private_group():
+            self.assertEqual([], Store(self.database).list_sources())
+        with private_group(members=("another-user",)), self.assertRaises(StoreError):
+            Store(self.database).list_sources()
+
     def test_refusal_names_the_folder_and_quotes_the_fix_without_raw_controls(self):
         for name in ("folder with 'quotes'", "folder\nforged"):
             folder = self.root / name
