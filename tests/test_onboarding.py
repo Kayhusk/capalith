@@ -436,6 +436,39 @@ class OnboardingTests(unittest.TestCase):
                 self.assertEqual(str(native), discover_sources()["workspace"])
                 self.assertEqual(str(explicit), discover_sources(explicit)["workspace"])
 
+    def test_project_links_stay_inside_the_project_or_the_users_skill_folders(self) -> None:
+        from capalith.onboarding import discover_sources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project, other, elsewhere = root / "project", root / "other-project", root / "elsewhere"
+            (project / ".git").mkdir(parents=True)
+            (other / ".git").mkdir(parents=True)
+            skills = project / ".claude/skills"
+            make_skill(skills, "own-skill")
+            shared = make_skill(project / "shared", "shared-skill")
+            personal = make_skill(root / "home/.claude/skills", "personal-skill")
+            developed = make_skill(root / "development", "developed-skill")
+            make_skill(elsewhere, "elsewhere-skill")
+            for link, target in (
+                (skills / "shared", shared), (skills / "personal", personal), (skills / "developed", developed),
+                (skills / "elsewhere", elsewhere), (personal.parent / "developed", developed),
+            ):
+                link.symlink_to(target, target_is_directory=True)
+            (other / ".claude").mkdir()
+            (other / ".claude/skills").symlink_to(elsewhere, target_is_directory=True)
+            homes = {host: root / "home" / f".{host}" for host in ("hermes", "claude", "codex")}
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root / "home")})):
+                found = discover_sources(project, homes)
+                self.assertEqual({str(p) for p in (skills, shared, personal, developed, personal.parent)},
+                                 {source["path"] for source in found["sources"]})
+                self.assertEqual([f"project_link_skipped: cannot use {skills / 'elsewhere'}: "
+                                  "it links outside the project and your own skill folders"], found["warnings"])
+                found = discover_sources(other, homes)
+                self.assertNotIn(str(elsewhere), {source["path"] for source in found["sources"]})
+                self.assertEqual([f"project_link_skipped: cannot use {other / '.claude/skills'}: "
+                                  "it links outside the project and your own skill folders"], found["warnings"])
+
     def test_discovery_does_not_promote_bundle_support_links_to_sources(self) -> None:
         from capalith.onboarding import discover_sources
 

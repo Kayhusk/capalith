@@ -25,7 +25,7 @@ from capalith import __version__
 from capalith.catalog import CatalogError
 from capalith import answer, usage
 from capalith.cli import _configuration_report
-from capalith.onboarding import discover_sources, prepare_catalog
+from capalith.onboarding import PROJECT_LINK_SKIPPED, discover_sources, prepare_catalog
 from capalith.store import Store, StoreError, StoreDirectoryUntrusted, StoreLinkRefused, StoreSchemaNewer
 from capalith.settings import SettingsError, defaults, load_settings, settings_snapshot
 from capalith.textsafe import visible
@@ -494,6 +494,8 @@ def create_server(
                                 assert isinstance(warnings, list)
                                 if "source_unavailable:extra" in warnings:
                                     return _failure(_SETUP_FAILED)
+                                skipped.extend(warning.partition(": ")[2] for warning in warnings
+                                               if warning.startswith(PROJECT_LINK_SKIPPED))
                                 searched = discovery["searched"]
                                 discovered = discovery["sources"]
                                 assert isinstance(discovered, list)

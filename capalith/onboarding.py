@@ -13,6 +13,39 @@ import yaml
 from capalith.intake import scan_git_source, scan_local_source
 from capalith.store import LinkInPath, Store, StoreError, StoreLinkRefused, open_or_create
 from capalith.settings import load_settings, settings_operation
+from capalith.textsafe import visible
+
+PROJECT_LINK_SKIPPED = "project_link_skipped"
+
+
+def _is_within(path: Path, folders: Sequence[Path]) -> bool:
+    return any(path.is_relative_to(folder) for folder in folders)
+
+
+def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path]) -> list[Path]:
+    """A skill folder and the folders its category and skill links lead to, never links inside a bundle.
+
+    With `allowed`, a link that leads outside those folders is noted in `refused` and not followed. Intake still
+    owns no-follow observation and rejects bundle links.
+    """
+    roots = [root]
+    visited: set[Path] = set()
+    for directory, dirs, filenames in os.walk(root, followlinks=True):
+        path = Path(directory)
+        resolved = path.resolve(strict=True)
+        if resolved in visited:
+            dirs.clear()
+            continue
+        visited.add(resolved)
+        if path.is_symlink():
+            roots.append(resolved)
+        names = [] if "SKILL.md" in filenames or "SKILL.md" in dirs else sorted(
+            name for name in dirs if not name.startswith(".")
+        )
+        outside = [name for name in names if allowed is not None and not _is_within((path / name).resolve(), allowed)]
+        refused.extend(path / name for name in outside)
+        dirs[:] = [name for name in names if name not in outside]
+    return roots
 
 
 @settings_operation
@@ -80,42 +113,41 @@ def discover_sources(
         warnings.append("hermes_config_unavailable")
     additions = (Path(path).expanduser() for path in config["extra"]) if extra_paths is None else extra_paths
     candidates.extend((path, "extra") for path in additions)
-    sources: dict[Path, dict[str, object]] = {}
-    for supplied, origin in candidates:
+    # The user's own folders come first: a project's link may lead into them, or stay inside the project, and nowhere else.
+    allowed = [repository or current]
+    found: dict[int, list[Path]] = {}
+    for position in sorted(range(len(candidates)), key=lambda index: candidates[index][1].startswith("workspace:")):
+        supplied, origin = candidates[position]
+        project = origin.startswith("workspace:")
         try:
             if not supplied.is_absolute():
                 raise ValueError("host directories must be absolute")
             root = supplied.resolve(strict=True)
             if not root.is_dir():
                 raise ValueError("skill source must be a directory")
-            roots = [root]
-            # Resolve installed category/skill links, never links inside a bundle.
-            # Intake still owns no-follow observation and rejects bundle links.
-            visited: set[Path] = set()
-            for directory, dirs, filenames in os.walk(root, followlinks=True):
-                path = Path(directory)
-                resolved = path.resolve(strict=True)
-                if resolved in visited:
-                    dirs.clear()
-                    continue
-                visited.add(resolved)
-                if path.is_symlink():
-                    roots.append(resolved)
-                dirs[:] = [] if "SKILL.md" in filenames or "SKILL.md" in dirs else sorted(
-                    name for name in dirs if not name.startswith(".")
-                )
-            for resolved in roots:
-                entry = sources.setdefault(resolved, {"path": str(resolved), "origins": []})
-                origins = entry["origins"]
-                assert isinstance(origins, list)
-                if origin not in origins:
-                    origins.append(origin)
+            refused: list[Path] = []
+            if project and not _is_within(root, allowed):
+                refused.append(supplied)
+            else:
+                found[position] = _linked_roots(root, allowed if project else None, refused)
+            if not project:
+                allowed.extend(found[position])
+            warnings.extend(f"{PROJECT_LINK_SKIPPED}: cannot use {visible(link)}: "
+                            "it links outside the project and your own skill folders" for link in refused)
         except FileNotFoundError:
             if origin == "extra":
                 warnings.append("source_unavailable:extra")
             continue
         except (OSError, ValueError, RuntimeError):
             warnings.append(f"source_unavailable:{origin}")
+    sources: dict[Path, dict[str, object]] = {}
+    for position, (_, origin) in enumerate(candidates):
+        for resolved in found.get(position, ()):
+            entry = sources.setdefault(resolved, {"path": str(resolved), "origins": []})
+            origins = entry["origins"]
+            assert isinstance(origins, list)
+            if origin not in origins:
+                origins.append(origin)
     return {"sources": list(sources.values()), "warnings": sorted(set(warnings)),
             "searched": list(dict.fromkeys(str(path) for path, _ in candidates)),
             "workspace": str(current), "host_homes": {host: str(path) for host, path in homes.items()},
