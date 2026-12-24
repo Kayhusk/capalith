@@ -20,6 +20,7 @@
 - The search model's library, ONNX Runtime, reports usage to its maker by default. Capalith now turns that off before the library loads.
 - The one-time model download no longer sends a saved Hugging Face login, and the pinned certifi is updated to 2026.11.20.
 - Without the search model, answers now say that only words were compared and name `capalith-model provision`. Before, they could say flatly that no skill fits.
+- `capalith-model provision` adds the missing files to an incomplete model folder. Before, it stopped at the first one. It never replaces a file: it names one that fails its check, for you to move away.
 - Folders with many hundreds of skills can be indexed from a normal terminal: Capalith raises its own open-file limit as far as the system allows.
 - A skill that requires very many others no longer slows a search out of proportion.
 - An empty `source_ids` or `relationship_types` list is refused as `invalid_request`. Before, an empty `source_ids` made `discover` answer that no skill fits.

@@ -11,6 +11,7 @@ from tests.helpers import isolated_environment, set_access
 from tests.helpers import CATALOG_SETUP_MESSAGE
 
 import copy
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -377,6 +378,54 @@ class ErrorTests(unittest.TestCase):
             self.assertIn(defaults()["semantic"]["model"]["artifact"], text)
             self.assertIn("once", text)
             self.assertGreater(megabytes, 10)
+
+    def provision_into(self, present: dict[str, bytes]):
+        """Provision a made-up three-file model into a folder that holds `present`: (error or None, files after, downloads)."""
+        published = {"config.json": b"{}", "onnx/model.onnx": b"weights", "vocab.txt": b"words"}
+        settings = copy.deepcopy(defaults())
+        settings["semantic"]["model"]["files"] = {name: hashlib.sha256(data).hexdigest() for name, data in published.items()}
+        downloads = []
+
+        def write(folder, files):
+            for name, data in files.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_bytes(data)
+
+        class Hub:
+            @staticmethod
+            def snapshot_download(**kwargs):
+                downloads.append(kwargs["local_dir"])
+                write(kwargs["local_dir"], published)
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory).resolve() / "models/model"
+            target.mkdir(parents=True)
+            write(target, present)
+            error = None
+            with patch.dict(os.environ, {"CAPALITH_SEMANTIC_MODEL": str(target)}), \
+                    patch.object(semantic, "load_settings", lambda: settings), \
+                    patch.object(semantic.importlib, "import_module", lambda name: Hub):
+                try:
+                    self.assertEqual(target, semantic.provision_model())
+                    self.assertFalse(semantic.model_missing())
+                except semantic.SemanticUnavailable as refused:
+                    error = str(refused)
+            self.assertEqual([target], list(target.parent.iterdir()), "no staging folder is left behind")
+            after = {path.relative_to(target).as_posix(): path.read_bytes() for path in target.rglob("*") if path.is_file()}
+        return error, after, len(downloads)
+
+    def test_provision_completes_a_model_folder_with_missing_files_and_keeps_the_rest(self):
+        whole = {"config.json": b"{}", "onnx/model.onnx": b"weights", "vocab.txt": b"words"}
+        for label, present in (("one file missing", {"config.json": b"{}", "vocab.txt": b"words", "notes.txt": b"mine"}), ("empty folder", {})):
+            with self.subTest(label):
+                self.assertEqual((None, {**whole, **present}, 1), self.provision_into(present))
+
+    def test_provision_never_replaces_a_file_and_names_the_one_to_move_away(self):
+        present = {"config.json": b"changed", "vocab.txt": b"words"}      # onnx/model.onnx is missing as well
+        error, after, downloads = self.provision_into(present)
+        self.assertEqual((present, 0), (after, downloads), "nothing is written, and nothing downloaded first")
+        self.assertIn("config.json", error)
+        self.assertIn("move that file away", error)
 
     def test_the_command_line_prints_the_notice_to_stderr_and_the_result_to_stdout(self):
         with tempfile.TemporaryDirectory() as directory:

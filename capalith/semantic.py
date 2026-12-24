@@ -130,8 +130,10 @@ def projection_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _verify_model_directory(directory: Path) -> Path:
-    for relative, expected in load_settings()["semantic"]["model"]["files"].items():
+def _verify_model_directory(directory: Path, names: Iterable[str] | None = None) -> Path:
+    files = load_settings()["semantic"]["model"]["files"]
+    for relative in files if names is None else names:
+        expected = files[relative]
         path = directory / relative
         if not path.is_file():
             raise SemanticUnavailable(
@@ -328,12 +330,18 @@ def provision_notice() -> str:
 
 
 def provision_model(announce: Callable[[str], None] | None = None) -> Path:
+    """Download the pinned model and verify it. A folder that is already there gets its missing files; none is replaced."""
     target = model_directory()
     try:
         return _verify_model_directory(target)
     except SemanticUnavailable:
-        if target.exists():
+        if target.exists() and not target.is_dir():
             raise
+    files = load_settings()["semantic"]["model"]["files"]
+    try:
+        _verify_model_directory(target, [name for name in files if os.path.lexists(target / name)])
+    except SemanticUnavailable as error:
+        raise SemanticUnavailable(f"{error} in {target}; move that file away, then provision again") from error
     if announce is not None:
         announce(provision_notice())
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -349,8 +357,14 @@ def provision_model(announce: Callable[[str], None] | None = None) -> Path:
             token=False,       # the model is public: never send a saved Hugging Face login
         )
         _verify_model_directory(staged)
-        os.replace(staged, target)
-        return target
+        if not target.exists():
+            os.replace(staged, target)
+            return target
+        for name in files:
+            if not os.path.lexists(target / name):
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
+                os.replace(staged / name, target / name)
+        return _verify_model_directory(target)
     except SemanticUnavailable:
         raise
     except Exception as error:
