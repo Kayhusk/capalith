@@ -36,7 +36,7 @@ Capalith provides:
 
 Connect Capalith, then ask your agent to find a skill for a task. The server starts without a catalog or source arguments. The first search discovers supported skill directories, prepares the local catalog, and returns matches. No readiness call, database path, source IDs, separate scan command, or companion-guide installation is required. Capalith provides navigation; the agent decides when to use it and the host retains control of skill loading.
 
-The published 0.2.4 release supports these native platforms with SQLite FTS5; the 0.3.0 beta candidate keeps the same platform targets. Git is needed only for Git sources.
+The published 0.2.4 release supports these native platforms with SQLite FTS5; the 0.3.0 beta candidate keeps the same platform targets. Git is needed only for Git sources, in version 2.29 or newer.
 
 | Platform | Python | Configured automated checks |
 | --- | --- | --- |
@@ -334,7 +334,7 @@ capalith-mcp --source /absolute/path/to/skills
 capalith-mcp --git https://example.com/skills.git refs/heads/main
 ```
 
-These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `preparing`, `ready`, or `setup_failed`) without preparing a catalog. During preparation, including automatic mode's first index, it answers without waiting or opening the unfinished catalog: the database path is absent and the source inventory is not yet available. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
+These optional modes connect and list tools before indexing. Their first `discover`, `inspect`, or `traverse` call indexes only the supplied sources and then keeps the catalog read-only. `config_show` previews readiness (`not_indexed`, `preparing`, `ready`, or `setup_failed`) without preparing a catalog. During preparation, including automatic mode's first index, it answers without waiting or opening the unfinished catalog: the database path is absent and the source inventory is not yet available. `discover` can maintain its separate ranking cache and is marked writing and non-destructive; the other query tools remain read-only. `--source` follows links in the folder you name, also to places outside it, so point it only at folders you trust. `--git` needs Git 2.29 or newer. Repeat `--source` or `--git` to select more sources. Local sources take priority over Git sources; within each group, the first listed source wins a name collision.
 
 Each connection refreshes this explicit selection at its first catalog call. Git preparation may fetch the configured ref; local preparation needs no network. Restart these connections to pick up later source changes. A failed refresh returns a tool error and leaves the connection available; it never serves the old catalog or automatically retries indexing. Correct the cause and reconnect to try again. `automatic_behavior.source_scan` and `automatic_refresh` report `first_catalog_call_per_connection`. Use `--db` below for manual source lifecycle control.
 

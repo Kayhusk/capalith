@@ -16,7 +16,7 @@
 - A folder that cannot be read no longer stops every skill when a link leads to it, or when it is the skill folder of another host. It is left out and named. A folder you add yourself must still be readable.
 - A skill whose front matter is not valid is now named in the same places, with what to correct. Before, it was missing from search without a word. The usual case is a colon in the description: put the description in quotes.
 - A description with a JSON-style escaped emoji is read as that emoji. A broken escape makes only its own skill unusable.
-- Git sources start Git by its full path, found in the absolute folders of `PATH`. They also work with Git older than 2.36, such as the one in Ubuntu 22.04.
+- Git sources start Git by its full path, found in the absolute folders of `PATH`. They also work with Git older than 2.36, such as the one in Ubuntu 22.04; the oldest that works is 2.29.
 - In a project's own skill folders, a link is followed only when it stays inside the project or leads into your own skill folders. Any other is skipped with a warning that names it. If your project links to skills kept elsewhere, add that folder with `--extra-source`.
 - `--source` now follows links to skill folders, as `--extra-source` already did. `source_paths` does not follow a link that leads outside its folders, but the search answer now names it.
 - The search model's library, ONNX Runtime, reports usage to its maker by default. Capalith now turns that off before the library loads.
