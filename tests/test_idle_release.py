@@ -12,7 +12,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from capalith import semantic
 from capalith.settings import SettingsError, defaults, load_settings
@@ -186,6 +186,13 @@ class IdleReleaseTests(unittest.TestCase):
             self.assertEqual([], raised, "no error escaped the timer thread")
             self.assertEqual(semantic.embed_query("alpha"), semantic.embed_query("alpha"))
             self.assertEqual(2, len(built))
+
+    def test_memory_is_given_back_through_the_running_c_library_on_linux_only(self):
+        for platform, expected in (("linux", [call(None), call(None).malloc_trim(0)]), ("darwin", []), ("win32", [])):
+            with self.subTest(platform=platform), patch.object(semantic.sys, "platform", platform), \
+                    patch("ctypes.CDLL") as library:
+                semantic._give_memory_back()
+                self.assertEqual(expected, library.mock_calls)
 
     def test_the_setting_is_validated(self):
         for bad in ('"soon"', "-1", "true", "86401"):

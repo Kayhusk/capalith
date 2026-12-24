@@ -184,9 +184,11 @@ def _give_memory_back() -> None:
     """Best effort: a failure here never reaches a search (the model is already dropped)."""
     try:
         gc.collect()
-        import ctypes          # glibc only: other platforms keep what the allocator holds
+        if sys.platform != "linux":
+            return             # malloc_trim is glibc's: other platforms keep what the allocator holds
+        import ctypes
 
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
+        ctypes.CDLL(None).malloc_trim(0)   # the C library this process already runs on; nothing is looked up by name
     except Exception:          # noqa: BLE001 - optional cleanup
         pass
 
