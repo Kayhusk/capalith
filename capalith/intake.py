@@ -249,7 +249,6 @@ def _stage_git_source(
                 "-r",
                 "-z",
                 "--full-tree",
-                "--format=%(objectmode) %(objecttype) %(objectname)%x09%(path)",
                 resolved_commit,
             ],
             environment,

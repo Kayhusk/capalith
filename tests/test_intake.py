@@ -242,6 +242,29 @@ class IntakeTests(unittest.TestCase):
             self.assertTrue(files["bin/run.sh"]["executable"])
             self.assertEqual(commit, git("-C", remote, "rev-parse", "refs/heads/main").stdout.strip().decode())
 
+    def test_git_scan_works_with_a_git_that_cannot_format_tree_listings(self) -> None:
+        # Git before 2.36 (Ubuntu 22.04 has 2.34) ends `ls-tree --format` with a usage error.
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            work, remote = make_git_remote(temp)
+            make_skill(work / "skills", "alpha")
+            git("-C", work, "add", "skills")
+            git("-C", work, "commit", "-m", "add skill")
+            git("-C", work, "push", "origin", "refs/heads/main:refs/heads/main")
+            store = Store(temp / "store.sqlite3")
+            store.initialize()
+            source = store.add_git_source(remote.as_uri(), "refs/heads/main")
+            real_run = subprocess.run
+
+            def older_git(arguments: list[str], **kwargs: Any):
+                if "ls-tree" in arguments and any(argument.startswith("--format") for argument in arguments):
+                    return subprocess.CompletedProcess(arguments, 129, b"", b"usage")
+                return real_run(arguments, **kwargs)
+
+            with patch("capalith.intake.subprocess.run", side_effect=older_git):
+                result, _revision = scan_git_source(store, source.id)
+            self.assertEqual(ScanResult(source.id, 1, 0), result)
+
     def test_git_is_started_by_its_full_path_from_absolute_path_folders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
