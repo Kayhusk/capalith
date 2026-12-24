@@ -2573,6 +2573,11 @@ class Store:
                         if query_vector is None
                         else "below_minimum_similarity",
                     )
+                if entries and query_vector is None and semantic.model_missing():
+                    # Refreshing the index cannot help until the model is there.
+                    semantic_report.update(
+                        status="unavailable", reason="model_not_installed", action="capalith-model provision",
+                    )
                 if query_vector is not None:
                     import numpy
 

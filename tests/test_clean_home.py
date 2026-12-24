@@ -163,7 +163,7 @@ class CleanHomeTests(unittest.TestCase):
             config.parent.mkdir(parents=True,mode=0o700)
             config.write_text("[semantic.projection]\nbody_chars = 64\n")
             set_access(config, 0o600)
-            with patch.dict(os.environ,environment,clear=True), patch("capalith.semantic.embed_documents",side_effect=lambda texts:tuple(vector for _ in texts)), patch("capalith.store._semantic_query_vector",return_value=vector):
+            with patch.dict(os.environ,environment,clear=True), patch("capalith.semantic.embed_documents",side_effect=lambda texts:tuple(vector for _ in texts)), patch("capalith.semantic.model_missing",return_value=False), patch("capalith.store._semantic_query_vector",return_value=vector):
                 store = Store(root/"catalog.sqlite3")
                 store.initialize()
                 source = store.add_local_source(source_root)

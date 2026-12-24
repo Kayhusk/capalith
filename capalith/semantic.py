@@ -106,6 +106,13 @@ def model_directory() -> Path:
     )
 
 
+def model_missing() -> bool:
+    """Whether semantic search is on but a file of its model is not on disk (contents are checked when it loads)."""
+    config = load_settings()["semantic"]
+    directory = model_directory()
+    return config["enabled"] and not all((directory / name).is_file() for name in config["model"]["files"])
+
+
 def projection(name: str, description: str, skill_text: str) -> str:
     from capalith.catalog import skill_markdown_body
 

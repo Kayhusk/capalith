@@ -19,6 +19,8 @@ from typing import Any
 from capalith.settings import load_settings
 
 _WORD = re.compile(r"\w+")
+_MODEL_MISSING = ("Word search only: the search model is not installed, so skills were not compared by meaning. "
+                  "The user can run `capalith-model provision` once in the server's environment; then refresh with index_skills or reconnect.")
 # "For choosing easing or duration use animate": a skill naming its better sibling. Read from text whose whitespace is
 # already collapsed; every repeat is bounded or possessive, so the time stays proportional to the length of the text.
 _REDIRECT = re.compile(
@@ -276,6 +278,9 @@ def shape(
     trimmed = ranking_record.get("path") == "ai" and roster.get("sent", 0) < roster.get("total", 0)
     key = "no_match_nearest" if status == "no_match" and trimmed else status
     message = messages[key].format(name=nearest, nearest=nearest, signal=signal, sent=roster.get("sent", 0), total=roster.get("total", 0))
+    words_only = result.get("semantic", {}).get("reason") == "model_not_installed"
+    if words_only and status == "no_match":
+        message = f"No skill matches these words. {_MODEL_MISSING}"
     entries = [_entry(c, sources, status, config, rank, words) for rank, c in enumerate(candidates)]
     present = {entry["name"] for entry in entries}
     tokens = set(_words(" ".join(result["query_terms"])))
@@ -332,6 +337,8 @@ def shape(
     }
     if more is not None:
         answer["more"] = more
+    if words_only and status not in ("no_match", "exact") and not visible_only:
+        text += f"\n{_MODEL_MISSING}"
     warning = result.get("ranking", {}).get("warning")
     if warning:
         # A storage diagnostic must not disappear with summaries or abstention.

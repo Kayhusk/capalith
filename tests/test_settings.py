@@ -124,6 +124,7 @@ class SettingsTests(unittest.TestCase):
                 set_access(config, 0o600)
                 with (
                     patch("capalith.semantic.embed_documents", side_effect=embed),
+                    patch("capalith.semantic.model_missing", return_value=False),
                     patch("capalith.store._semantic_query_vector", return_value=vector),
                 ):
                     scan_local_source(store, source.id)

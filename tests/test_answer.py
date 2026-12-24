@@ -18,7 +18,7 @@ import anyio
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 from capalith import answer
-from capalith.intake import scan_git_source
+from capalith.intake import scan_git_source, scan_local_source
 from capalith.store import Store
 from capalith.settings import SettingsError, _validate_answer, defaults
 
@@ -250,6 +250,30 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual("no_match", shaped["status"])
         self.assertTrue(shaped["_text"].startswith("no_match: No skill in the catalog fits this task."))
         self.assertEqual([], shaped["candidates"])
+
+    def test_a_missing_search_model_is_named_with_the_way_to_get_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "skills/deck-polish").mkdir(parents=True)
+            (root / "skills/deck-polish/SKILL.md").write_text(
+                "---\nname: deck-polish\ndescription: Improve the look of presentation decks.\n---\n# Decks\n")
+            environment = isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
+                                                "XDG_CACHE_HOME": str(root / "cache")})
+            with patch.dict(os.environ, environment, clear=True):
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                scan_local_source(store, store.add_local_source(root / "skills").id)
+                record = store.discover("make my slides prettier")
+                self.assertEqual(("unavailable", "model_not_installed", "capalith-model provision"),
+                                 tuple(record["semantic"][key] for key in ("status", "reason", "action")))
+                shaped = answer.shape(store, record, "short")
+                self.assertEqual("no_match", shaped["status"])
+                self.assertNotIn("No skill in the catalog fits", shaped["_text"])
+                self.assertIn("the search model is not installed", shaped["message"])
+                self.assertIn("capalith-model provision", shaped["_text"])
+                listed = answer.shape(store, store.discover("presentation help"), "short")
+                self.assertEqual("deck-polish", listed["candidates"][0]["name"])
+                self.assertIn("capalith-model provision", listed["_text"].splitlines()[-1])
 
     def test_a_body_only_hit_is_weak_with_its_reason_and_still_listed(self):
         body_only = candidate("design-taste", name_hits=0, description_hits=0)
@@ -515,7 +539,7 @@ class AnswerThroughMcpTests(unittest.TestCase):
 
                         nothing = await discover("quantum zebra marmalade")
                         self.assertEqual("no_match", nothing.structured_content["status"])
-                        self.assertIn("No skill in the catalog fits this task", nothing.content[0].text)
+                        self.assertIn("No skill matches these words. Word search only", nothing.content[0].text)   # no model in this home
 
                         config.parent.mkdir(mode=0o700, exist_ok=True)
                         config.write_text('[answer]\ndetail = "full"\n')
