@@ -12,7 +12,15 @@
 - When the search model is dropped after its idle time, memory is handed back through the C library already in use, on Linux only. Capalith no longer asks the system for a library file by name, on any platform.
 - The catalog file, the ranking cache file and any journal files beside them now get the same owner and write check as their folder. If others can write to one, Capalith refuses it with `catalog_file_untrusted`, names the file and gives the `chmod` that closes it. If another account may have changed the file, move it away and index again instead.
 - A `.git` folder or file inside a skill is no longer indexed, so a skill installed with `git clone` no longer brings its remote address and history into the catalog. Cloned skills get a new digest once. Catalogs made by earlier versions keep the old copies: if a clone address held a password or token, delete the catalog file and index again.
-- One link or unreadable file inside a skill no longer stops every other skill from being found. That skill is left out, and the search answer names the path and the reason. `config_show` lists every skill left out, and `capalith scan` now reports them under `skipped`.
+- One link or unreadable file inside a skill no longer stops every other skill from being found. That skill is left out, and the search answer names the path and the reason. `config_show` lists every skill left out, and `capalith scan` now reports them under `skipped`. `capalith source review` lists them apart from skills that are gone.
+- A description with a JSON-style escaped emoji is read as that emoji. A broken escape makes only its own skill unusable.
+- Git sources start Git by its full path, found in the absolute folders of `PATH`. They also work with Git older than 2.36, such as the one in Ubuntu 22.04.
+- In a project's own skill folders, a link is followed only when it stays inside the project or leads into your own skill folders. Any other is skipped with a warning that names it. If your project links to skills kept elsewhere, add that folder with `--extra-source`.
+- `--source` now follows links to skill folders, as `--extra-source` already did. `source_paths` does not follow a link that leads outside its folders, but the search answer now names it.
+- The search model's library, ONNX Runtime, reports usage to its maker by default. Capalith now turns that off before the library loads.
+- The one-time model download no longer sends a saved Hugging Face login, and the pinned certifi is updated to 2026.11.20.
+- A skill that requires very many others no longer slows a search out of proportion.
+- An empty `source_ids` or `relationship_types` list is refused as `invalid_request`. Before, an empty `source_ids` made `discover` answer that no skill fits.
 
 ## 0.2.4 (2026-12-20)
 
