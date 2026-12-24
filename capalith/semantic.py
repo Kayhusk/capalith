@@ -333,6 +333,7 @@ def provision_model(announce: Callable[[str], None] | None = None) -> Path:
             revision=load_settings()["semantic"]["model"]["revision"],
             local_dir=staged,
             allow_patterns=list(load_settings()["semantic"]["model"]["files"]),
+            token=False,       # the model is public: never send a saved Hugging Face login
         )
         _verify_model_directory(staged)
         os.replace(staged, target)

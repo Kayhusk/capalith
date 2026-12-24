@@ -353,11 +353,13 @@ class ErrorTests(unittest.TestCase):
             root = Path(directory).resolve()
             order: list[str] = []
             notices: list[str] = []
+            tokens: list[object] = []
 
             class Hub:
                 @staticmethod
                 def snapshot_download(**kwargs):
                     order.append("download")
+                    tokens.append(kwargs.get("token"))
                     raise RuntimeError("no network in this test")
 
             with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CACHE_HOME": str(root / "cache")}), clear=True), \
@@ -367,6 +369,7 @@ class ErrorTests(unittest.TestCase):
                 target = semantic.model_directory()
                 megabytes = round(load_settings()["semantic"]["download_bytes"] / 1e6)
             self.assertEqual(["announce", "download"], order)
+            self.assertEqual([False], tokens)   # a public model: no saved login is sent
             text = notices[0]
             self.assertIn(f"{megabytes} MB", text)
             self.assertIn(str(target), text)
