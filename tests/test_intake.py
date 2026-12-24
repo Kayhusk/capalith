@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from capalith import intake
 from capalith.identity import BundleEntryError, artifact_id, hash_bundle
 from capalith.intake import ScanResult, discover_bundle_roots, scan_git_source, scan_local_source
 from capalith.store import GitRevision, Store, StoreError
@@ -225,6 +226,31 @@ class IntakeTests(unittest.TestCase):
             )
             self.assertTrue(files["bin/run.sh"]["executable"])
             self.assertEqual(commit, git("-C", remote, "rev-parse", "refs/heads/main").stdout.strip().decode())
+
+    def test_git_is_started_by_its_full_path_from_absolute_path_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            project, tools = root / "project", root / "tools"
+            for folder in (project, tools):
+                folder.mkdir()
+                for name in ("git", "git.exe"):
+                    (folder / name).write_bytes(b"")
+                    (folder / name).chmod(0o755)
+            path = os.pathsep.join(("", ".", "project", str(root / "missing"), str(tools)))
+            previous = Path.cwd()
+            os.chdir(project)
+            try:
+                for windows, name in ((False, "git"), (True, "git.exe")):
+                    with self.subTest(windows=windows), patch.object(intake.fs, "WINDOWS", windows), \
+                            patch("capalith.intake.subprocess.run",
+                                  return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run:
+                        intake._run_git(["version"], {"PATH": path}, 5, "failed")
+                        self.assertEqual(str(tools / name), run.call_args.args[0][0])
+                with patch("capalith.intake.subprocess.run") as run, self.assertRaisesRegex(StoreError, "Git was not found"):
+                    intake._run_git(["version"], {"PATH": os.pathsep.join(("", "."))}, 5, "failed")
+                run.assert_not_called()
+            finally:
+                os.chdir(previous)
 
     def test_git_scan_ignores_hostile_parent_environment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

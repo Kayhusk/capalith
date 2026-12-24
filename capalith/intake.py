@@ -8,6 +8,7 @@ import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from capalith.catalog import CatalogError, extract_catalog
@@ -28,8 +29,7 @@ from capalith.textsafe import visible
 
 _OpenBundle = tuple[str, int, _Metadata]
 _Discovery = tuple[Path, list[int], tuple[_OpenBundle, ...]]
-_GIT_PREFIX = (
-    "git",
+_GIT_OPTIONS = (
     "-c",
     "protocol.allow=never",
     "-c",
@@ -90,6 +90,19 @@ def _skip_reason(folder: Path, error: Exception) -> str:
     return visible(text if str(folder) in text else f"cannot use {folder}: {text}")
 
 
+@lru_cache(maxsize=1)
+def _git_program(path: str, name: str) -> str:
+    """The full path of Git, from the absolute folders of PATH only.
+
+    A bare name, or shutil.which on Windows, would also be looked up in the folder the server was started in.
+    """
+    for entry in path.split(os.pathsep):
+        program = Path(entry.strip('"')) / name
+        if program.is_absolute() and program.is_file() and os.access(program, os.X_OK):
+            return str(program)
+    raise StoreError("Git was not found in the absolute folders of PATH; Git sources need it")
+
+
 def _run_git(
     arguments: list[str],
     environment: dict[str, str],
@@ -98,9 +111,10 @@ def _run_git(
     *,
     stdout_descriptor: int | None = None,
 ) -> bytes:
+    program = _git_program(environment["PATH"], "git.exe" if fs.WINDOWS else "git")
     try:
         result = subprocess.run(
-            [*_GIT_PREFIX, *arguments],
+            [program, *_GIT_OPTIONS, *arguments],
             check=False,
             stdout=(
                 subprocess.PIPE if stdout_descriptor is None else stdout_descriptor
