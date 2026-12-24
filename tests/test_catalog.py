@@ -67,6 +67,23 @@ class CatalogTests(unittest.TestCase):
                 result = store.discover(query)
                 self.assertEqual("check-layout", result["candidates"][0]["name"])
 
+    def test_an_empty_selection_is_refused_rather_than_answered(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = make_catalog_skill(root / "skills", "violin-tuning")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_local_source(root / "skills")
+            scan_local_source(store, source.id)
+            artifact, digest = artifact_id(source.id, bundle.name), hash_bundle(bundle).digest
+            for call in (
+                lambda: store.discover("violin", source_ids=()),
+                lambda: store.traverse(artifact, digest, source_ids=()),
+                lambda: store.traverse(artifact, digest, relationship_types=()),
+            ):
+                with self.assertRaisesRegex(StoreError, "invalid_request"):
+                    call()
+
     def test_hyphenated_exact_name_keeps_its_semantic_bypass_below_the_gate(self) -> None:
         document = struct.pack("<384f", 1.0, *([0.0] * 383))
         query = struct.pack("<384f", 0.0, 1.0, *([0.0] * 382))

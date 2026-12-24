@@ -65,8 +65,9 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "source_ids": {
                 "type": "array",
                 "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
                 "uniqueItems": True,
-                "description": "Sources to search, in priority order.",
+                "description": "Sources to search, in priority order. Leave it out to search them all.",
             },
             "limit": {
                 "type": "integer",
@@ -135,12 +136,14 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "source_ids": {
                 "type": "array",
                 "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
                 "uniqueItems": True,
                 "description": "Enabled sources to include, in priority order.",
             },
             "relationship_types": {
                 "type": "array",
                 "items": {"enum": _RELATIONSHIP_TYPES},
+                "minItems": 1,
                 "uniqueItems": True,
                 "description": "Relationship types to follow.",
             },

@@ -1790,17 +1790,19 @@ class Store:
             raise StoreError("invalid_request: content_digest must be a SHA-256 digest")
         if source_ids is not None and (
             type(source_ids) is not tuple
+            or not source_ids
             or any(
                 type(source_id) is not str or not source_id for source_id in source_ids
             )
         ):
             raise StoreError(
-                "invalid_request: source_ids must be an ordered tuple of non-empty strings"
+                "invalid_request: source_ids must be a non-empty ordered tuple of non-empty strings"
             )
         if source_ids is not None and len(set(source_ids)) != len(source_ids):
             raise StoreError("invalid_request: source_ids must not contain duplicates")
         if relationship_types is not None and (
             type(relationship_types) is not tuple
+            or not relationship_types
             or any(
                 type(relationship_type) is not str
                 or relationship_type not in _RELATIONSHIP_TYPES
@@ -2308,12 +2310,13 @@ class Store:
         )
         if source_ids is not None and (
             type(source_ids) is not tuple
+            or not source_ids
             or any(
                 type(source_id) is not str or not source_id for source_id in source_ids
             )
         ):
             raise StoreError(
-                "invalid_request: source_ids must be an ordered tuple of non-empty strings"
+                "invalid_request: source_ids must be a non-empty ordered tuple of non-empty strings"
             )
         if source_ids is not None and len(set(source_ids)) != len(source_ids):
             raise StoreError("invalid_request: source_ids must not contain duplicates")
