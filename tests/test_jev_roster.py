@@ -199,7 +199,8 @@ class RosterTests(unittest.TestCase):
 
     def test_a_free_result_that_carries_a_roster_never_uses_the_nearest_only_wording(self):
         skills = [(f"zz-{i:03d}", f"Alpha beta gamma item {i}.") for i in range(300)]
-        with self.search(skills) as (root, store, requests):
+        # The missing-model message would replace either wording, so that check is off here and the choice itself is tested.
+        with self.search(skills) as (root, store, requests), patch("capalith.semantic.model_missing", return_value=False):
             record = store.discover("quasar")           # nothing found: an empty roster, the free answer
             self.assertEqual("free", record["ranking"]["path"])
             record["ranking"]["roster"] = {"total": 300, "sent": 200, "reason": "wide_candidates"}
