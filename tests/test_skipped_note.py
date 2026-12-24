@@ -79,9 +79,11 @@ class SkippedNoteTests(unittest.TestCase):
     def test_the_answer_with_every_note_stays_inside_the_budget(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
+            # The answer prints these paths. One length on every machine, so the page is always too full for the note.
+            root /= "x" * max(1, 140 - len(str(root)) - 1)
             names = [f"skill-{index}" for index in range(3)]
             for name in names:
-                (root / name).mkdir()
+                (root / name).mkdir(parents=True)
                 (root / name / "SKILL.md").write_text("x")
             page = [candidate(name, similarity=0.9, description="Keep every animation inside the frame budget. " * 5,
                               relationships=[{"type": "complements", "target_name": f"other-{number}"} for number in range(4)])
