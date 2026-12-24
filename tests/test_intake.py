@@ -135,6 +135,21 @@ class IntakeTests(unittest.TestCase):
                 self.assertEqual(ScanResult(source.id, 2, 0, (expected,)), result)
                 self.assertEqual(["category/alpha", "category/gamma"], [item["bundle_path"] for item in store.list_artifacts()])
 
+    def test_escaped_emoji_in_a_description_is_read_and_a_broken_one_affects_only_its_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for name, description in (("plain", "Plain text."), ("emoji", r"Ship it \ud83d\ude80 fast"), ("broken", r"Half \ud83d only")):
+                bundle = make_skill(root / "skills", name)
+                (bundle / "SKILL.md").write_text(f'---\nname: {name}\ndescription: "{description}"\n---\n\n# Test\n', encoding="utf-8")
+            store = Store(root / "catalog.sqlite3")
+            store.initialize()
+            source = store.add_local_source(root / "skills")
+            self.assertEqual(ScanResult(source.id, 3, 0), scan_local_source(store, source.id))
+            for name, description in (("plain", "Plain text."), ("emoji", "Ship it \N{ROCKET} fast")):
+                self.assertEqual(description, store.discover(name)["candidates"][0]["description"])
+            self.assertEqual([], store.discover("broken")["candidates"])
+            self.assertEqual(1, store.discover("plain")["coverage"]["invalid"]["count"])
+
     @unittest.skipUnless(os.name == "posix" and os.uname().sysname == "Linux", "a file name that is not UTF-8 needs Linux")
     def test_a_loose_file_name_that_is_not_text_is_named_and_the_skills_are_found(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

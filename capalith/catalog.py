@@ -88,7 +88,11 @@ def extract_catalog(
         or type(metadata) is not dict
     ):
         return _invalid(resources, "invalid_frontmatter", skill.text, raw)
-    description = description.strip()
+    try:
+        # JSON-style escapes write one emoji as two halves, which YAML keeps apart: join them. A lone half is not text.
+        description = description.strip().encode("utf-16", "surrogatepass").decode("utf-16")
+    except UnicodeDecodeError:
+        return _invalid(resources, "invalid_frontmatter", skill.text, raw)
 
     relationships: list[CatalogRelationship] = []
     for metadata_key, kind in _RELATIONSHIP_KEYS.items():

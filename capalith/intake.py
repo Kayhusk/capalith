@@ -133,7 +133,7 @@ def _run_git(
 @settings_operation
 def _stage_git_source(
     source: Source,
-) -> tuple[GitRevision, tuple[ArtifactObservation, ...]]:
+) -> tuple[GitRevision, tuple[ArtifactObservation, ...], tuple[str, ...]]:
     timeouts = load_settings()["git"]
     requested_ref = source.requested_ref
     if (
