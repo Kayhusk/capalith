@@ -200,6 +200,7 @@
     "ai_good_from": 0.9,
     "redirects": true,
     "max_redirects": 2,
+    "max_redirect_lookups": 5,
     "messages": {
       "exact": "Exact name.",
       "good": "Good match.",

@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import os
 import re
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+from capalith.catalog import is_skill_name
 from capalith.settings import load_settings
 
 _WORD = re.compile(r"\w+")
@@ -165,7 +167,7 @@ def _redirects(candidate: dict[str, Any], tokens: set[str], config: dict[str, An
     found: list[tuple[str, str]] = []
     for clause, target in _REDIRECT.findall(" ".join(str(candidate["description"]).split())):
         relevant = (tokens - hidden) & set(_words(clause))
-        if relevant and target != candidate["name"]:
+        if relevant and target != candidate["name"] and is_skill_name(target):
             found.append((clause.strip(), target))
     return found
 
@@ -288,24 +290,27 @@ def shape(
     found_extras: list[dict[str, Any]] = []
     if include_redirects and config["redirects"] and status != "no_match":
         looked: dict[str, Any] = {}
-        for candidate, entry in zip(candidates, entries):
-            for clause, target in _redirects(candidate, tokens, config):
-                # Only a skill that exists in the searched sources is ever named, and only by an exact name lookup.
-                if target in present:
-                    found = True
-                else:
-                    if target not in looked:
-                        looked[target] = store.lookup_name(target, source_ids=source_ids)
-                    found = looked[target]
-                if not found:
-                    continue
-                entry.setdefault("instead", f"for {clause} use {target}")
-                if target not in present and len(extras) < config["max_redirects"]:
-                    extra = _entry(found, sources, "good", config, 1, words)
-                    extra["why"] = f"named by {candidate['name']}"
-                    extras.append(extra)
-                    found_extras.append(found)
-                    present.add(target)
+        hints = [[(entry, clause, target) for clause, target in _redirects(candidate, tokens, config)]
+                 for candidate, entry in zip(candidates, entries)]
+        # The skills take turns, so many hints in one description leave lookups for the others.
+        for entry, clause, target in (hint for turn in zip_longest(*hints) for hint in turn if hint):
+            # Only a skill that exists in the searched sources is ever named, and only by an exact name lookup.
+            if target in present:
+                found = True
+            else:
+                # Each lookup is a search of its own, so their number is the owner's to set, not the description's.
+                if target not in looked and len(looked) < config["max_redirect_lookups"]:
+                    looked[target] = store.lookup_name(target, source_ids=source_ids)
+                found = looked.get(target)
+            if not found:
+                continue
+            entry.setdefault("instead", f"for {clause} use {target}")
+            if target not in present and len(extras) < config["max_redirects"]:
+                extra = _entry(found, sources, "good", config, 1, words)
+                extra["why"] = f"named by {entry['name']}"
+                extras.append(extra)
+                found_extras.append(found)
+                present.add(target)
     page = result["retrieval"]
     more = None
     if page.get("has_more"):

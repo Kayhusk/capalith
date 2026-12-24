@@ -340,6 +340,58 @@ class ShapeTests(unittest.TestCase):
         both = answer.shape(FakeStore([]), result(page, query="tune easing of a modal"), "short")
         self.assertEqual("for choosing easing or duration use animate", both["candidates"][0]["instead"])
 
+    def test_following_hints_takes_a_fixed_number_of_lookups(self):
+        limit = CONFIG["max_redirect_lookups"]
+        page = [candidate(name, similarity=0.8, words=("easing",),
+                          description=" ".join(f"For easing use {name}-{number}." for number in range(3000)))
+                for name in ("first", "second", "third")]
+        store = FakeStore([])
+        shaped = answer.shape(store, result(page, query="tune easing"), "short")
+        # the skills take turns, so a long list in one does not use up the lookups of the next
+        self.assertEqual([(f"{name}-{number}", None) for number in range(limit) for name in ("first", "second", "third")][:limit],
+                         store.asked)
+        self.assertEqual(["first", "second", "third"], [entry["name"] for entry in shaped["candidates"]])
+        usual = candidate("usual", similarity=0.7, words=("easing",), description="Moves things. For easing use animate.")
+        store = FakeStore([], {"animate": candidate("animate", description="Build an animation.")})
+        shaped = answer.shape(store, result([page[0], usual], query="tune easing"), "short")
+        self.assertEqual(limit, len(store.asked))
+        self.assertEqual(["first", "usual", "animate"], [entry["name"] for entry in shaped["candidates"]])
+        self.assertEqual("for easing use animate", shaped["candidates"][1]["instead"])
+        # a name already on the page takes no lookup, so it is still shown when none are left
+        page[1]["description"] += " For easing use third."
+        with patch.object(answer, "load_settings", return_value={"answer": {**CONFIG, "max_redirect_lookups": 0}}):
+            store = FakeStore([])
+            shaped = answer.shape(store, result(page, query="tune easing"), "short")
+        self.assertEqual([], store.asked)
+        self.assertEqual("for easing use third", shaped["candidates"][1]["instead"])
+
+    def test_a_hint_that_cannot_be_a_skill_name_is_not_looked_up(self):
+        longest = "a" * 64
+        page = [candidate("animation-performance", similarity=0.8, words=("easing",), description=" ".join(
+            f"For easing use {target}." for target in ("a" * 65, "-".join(["word"] * 30000), "Animate", longest, "animate")))]
+        store = FakeStore([], {"animate": candidate("animate", description="Build an animation.")})
+        shaped = answer.shape(store, result(page, query="tune easing"), "short")
+        self.assertEqual([(longest, None), ("animate", None)], store.asked)
+        self.assertEqual("for easing use animate", shaped["candidates"][0]["instead"])
+
+    def test_a_search_of_a_real_catalog_runs_once_more_per_followed_hint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            hints = " ".join(f"For lamp repair use {name}." for name in ("switch-repair", *(f"part-{n}" for n in range(200))))
+            for name, description in (("lamp-repair", hints), ("switch-repair", "Mend a switch.")):
+                (root / "skills" / name).mkdir(parents=True)
+                (root / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\n# Lamps\n")
+            with patch.dict(os.environ, isolated_environment({"HOME": str(root), "XDG_CONFIG_HOME": str(root / "config")}), clear=True):
+                store = Store(root / "catalog.sqlite3")
+                store.initialize()
+                scan_local_source(store, store.add_local_source(root / "skills").id)
+                with patch.object(Store, "_discover_local", autospec=True, side_effect=Store._discover_local) as searches:
+                    shaped = answer.shape(store, store.discover("lamp", limit=1), "short")
+            self.assertEqual(1 + CONFIG["max_redirect_lookups"], searches.call_count)
+            self.assertEqual([("lamp-repair", None), ("switch-repair", "redirect")],
+                             [(entry["name"], entry.get("via")) for entry in shaped["candidates"]])
+            self.assertEqual("for lamp repair use switch-repair", shaped["candidates"][0]["instead"])
+
     def test_a_description_with_wide_spacing_is_read_promptly(self):
         for gap in (" " * 3000, "\n" * 3000, " ," * 1500):
             redirector = candidate("form-filler", words=("form",), description=f"Fills a form for{gap}people.")

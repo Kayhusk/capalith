@@ -2,7 +2,7 @@
 
 ## 0.3.0 (unreleased)
 
-- Prepare a public beta with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds no new settings or catalog format beyond 0.2.4; follow the earlier upgrade notes if you are coming from an older version.
+- Prepare a public beta with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds one optional setting, `answer.max_redirect_lookups`, and no new catalog format beyond 0.2.4: upgrade every program that shares a settings file before you use it, because earlier versions refuse keys they don't know. Follow the earlier upgrade notes if you are coming from an older version.
 - Add checks that install the README's published wheel and the built candidate in separate clean homes, provision and verify the model, connect Claude Code, register Codex and search example skills through the installed server. They require no login or API key. They passed on GitHub's hosted Linux, macOS (macos-15) and Windows runners, and the full suite passed on macOS arm64 with Python 3.11 and 3.12. Desktop installation and a model choosing a tool remain outside this proof.
 - Keep the README on the labelled, published 0.2.4 install until 0.3.0 is available. The package description is ready for its PyPI reader; the README switches to that command only after publication is verified.
 
@@ -25,6 +25,7 @@
 - `capalith-model provision` adds the missing files to an incomplete model folder. Before, it stopped at the first one. It never replaces a file: it names one that fails its check, for you to move away.
 - Folders with many hundreds of skills can be indexed from a normal terminal: Capalith raises its own open-file limit as far as the system allows.
 - A skill that requires very many others no longer slows a search out of proportion.
+- Neither does a description that points to very many other skills with "for X use Y". A search looks up at most five such names, or as many as the new setting `answer.max_redirect_lookups` says.
 - An empty `source_ids` or `relationship_types` list is refused as `invalid_request`. Before, an empty `source_ids` made `discover` answer that no skill fits.
 
 ## 0.2.4 (2026-12-20)

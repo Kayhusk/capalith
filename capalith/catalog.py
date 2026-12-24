@@ -31,6 +31,10 @@ class CatalogError(Exception):
     pass
 
 
+def is_skill_name(text: str) -> bool:
+    return len(text) <= 64 and _NAME.fullmatch(text) is not None
+
+
 @dataclass(frozen=True)
 class CatalogResource:
     path: str
@@ -99,10 +103,7 @@ def extract_catalog(
         if type(value) is not str:
             return _invalid(resources, "invalid_relationship", problem, skill.text, raw)
         targets = [target.strip() for target in value.split(",")]
-        if any(
-            not target or not _NAME.fullmatch(target) or len(target) > 64
-            for target in targets
-        ):
+        if not all(is_skill_name(target) for target in targets):
             return _invalid(resources, "invalid_relationship", problem, skill.text, raw)
         line = evidence_lines.get(metadata_key)
         if line is None:
@@ -572,7 +573,7 @@ def _metadata_problem(name: object, description: object, metadata: object) -> st
             return f"it has no {label}; add one between the --- lines"
         if type(value) is not str:
             return f"the {label} is not text; put it in quotes"
-    if not _NAME.fullmatch(str(name)) or len(str(name)) > 64:
+    if not is_skill_name(str(name)):
         return "the name may hold only lowercase letters, digits and single hyphens between them, at most 64 characters"
     if type(metadata) is not dict:
         return "metadata must hold indented key: value lines"
