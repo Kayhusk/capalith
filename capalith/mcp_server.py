@@ -26,10 +26,10 @@ from capalith.catalog import CatalogError
 from capalith import answer, usage
 from capalith.cli import _configuration_report
 from capalith.filesystem import raise_open_file_limit
-from capalith.onboarding import FOLDER_SKIPPED, PROJECT_LINK_SKIPPED, discover_sources, links_left_out, prepare_catalog, with_linked_roots
+from capalith.onboarding import discover_sources, links_left_out, prepare_catalog, with_linked_roots
 from capalith.store import Store, StoreError, StoreDirectoryUntrusted, StoreLinkRefused, StoreSchemaNewer
 from capalith.settings import SettingsError, defaults, load_settings, settings_snapshot
-from capalith.textsafe import visible
+from capalith.textsafe import LeftOut, visible
 
 _DIGEST_PATTERN = "^sha256:[0-9a-f]{64}$"
 _SETUP_FAILED = ("catalog_setup_failed: Check selected source paths, Git URL/ref, and writable XDG_DATA_HOME "
@@ -286,18 +286,6 @@ def _no_sources_text(searched: Sequence[str] | None, shown: int = 8) -> str:
             "Put a skill (a folder with a SKILL.md) in one of them, or start the server with `--extra-source /absolute/path`.")
 
 
-def _with_skipped(value: dict[str, object], skipped: Sequence[str]) -> dict[str, object]:
-    """A search answer that also says which skill could not be indexed, and why; config_show lists them all."""
-    if skipped:
-        note = f"Skipped while indexing: {skipped[0]}"
-        if len(skipped) > 1:
-            note += f" ({len(skipped) - 1} more in config_show under catalog.skipped_skills)"
-        value["skipped"] = note
-        if "_text" in value:
-            value["_text"] = f"{value['_text']}\n{note}"
-    return value
-
-
 def _failure(code: str) -> types.CallToolResult:
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=code)],
@@ -305,7 +293,7 @@ def _failure(code: str) -> types.CallToolResult:
     )
 
 
-def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[str, object]:
+def _store_call(database: Path, name: str, arguments: dict[str, Any], skipped: Sequence[LeftOut] = ()) -> dict[str, object]:
     if name == "config_show":
         return _configuration_report(database)
 
@@ -323,7 +311,10 @@ def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[st
             values["limit"] = min(settings["answer"]["default_limit"], settings["search"]["default_limit"])
         started = time.perf_counter()
         result = store.discover(**values)
-        shaped = answer.shape(store, result, detail, values.get("source_ids"))
+        note = answer.skipped_note(skipped)
+        shaped = answer.shape(store, result, detail, values.get("source_ids"), note=note)
+        if note:
+            shaped["skipped"] = note
         usage.record_search("discover", started, result)
         return shaped
     if name == "inspect":
@@ -333,7 +324,7 @@ def _store_call(database: Path, name: str, arguments: dict[str, Any]) -> dict[st
 
 def create_server(
     database: Path | None = None, *, managed: bool = False, extra_paths: Sequence[Path] = (),
-    prepare: Callable[[], Path] | None = None, skipped: list[str] | None = None,
+    prepare: Callable[[], Path] | None = None, skipped: list[LeftOut] | None = None,
 ) -> Server[Any]:
     """`skipped` is the list a deferred `prepare` fills with the skills it left out."""
     if extra_paths and (database is not None or managed):
@@ -493,13 +484,11 @@ def create_server(
                         preparing = True
                         try:
                             if roots is None:
-                                discovery = await run_sync(lambda: discover_sources(selected_workspace, selected_homes, selected_extras))
+                                discovery = await run_sync(lambda: discover_sources(selected_workspace, selected_homes, selected_extras, skipped=skipped))
                                 warnings = discovery["warnings"]
                                 assert isinstance(warnings, list)
                                 if "source_unavailable:extra" in warnings:
                                     return _failure(_SETUP_FAILED)
-                                skipped.extend(warning.partition(": ")[2] for warning in warnings
-                                               if warning.startswith((PROJECT_LINK_SKIPPED, FOLDER_SKIPPED)))
                                 searched = discovery["searched"]
                                 discovered = discovery["sources"]
                                 assert isinstance(discovered, list)
@@ -508,7 +497,9 @@ def create_server(
                                 chosen = roots
                                 skipped.extend(await run_sync(lambda: links_left_out(chosen)))
                             if not roots:
-                                return _failure(_no_sources_text(searched) + (f" Left out: {skipped[0]}" if skipped else ""))
+                                # Without a catalog, config_show lists what was left out among its discovery warnings.
+                                note = answer.skipped_note(skipped, "source_discovery.warnings")
+                                return _failure(_no_sources_text(searched) + (f" {note}" if note else ""))
                             database = await run_sync(lambda: prepare_catalog(roots, skipped=skipped))
                         except (StoreSchemaNewer, StoreLinkRefused, StoreDirectoryUntrusted) as error:
                             return _failure(str(error))        # fixed texts: two numbers, or the owner's own link, escaped
@@ -536,9 +527,7 @@ def create_server(
                 if active_database is None and not (managed and name == "config_show"):
                     return _failure("index_required")
                 value = await run_sync(lambda: _configuration_report(None) if active_database is None
-                                       else _store_call(active_database, name, arguments))
-                if name == "discover":
-                    value = _with_skipped(value, skipped)
+                                       else _store_call(active_database, name, arguments, skipped))
             if name == "config_show" and managed:
                 value = catalog_report(value, database, "ready" if database else "setup_failed" if setup_error else "not_indexed")
             return _success(value)
@@ -591,7 +580,7 @@ def create_server(
 
 async def _serve(
     database: Path | None, managed: bool = False, extra_paths: Sequence[Path] = (),
-    prepare: Callable[[], Path] | None = None, skipped: list[str] | None = None,
+    prepare: Callable[[], Path] | None = None, skipped: list[LeftOut] | None = None,
 ) -> None:
     server = create_server(database, managed=managed, extra_paths=extra_paths, prepare=prepare, skipped=skipped)
     async with stdio_server() as (read_stream, write_stream):
@@ -664,7 +653,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         raise_open_file_limit()
         database = Path(os.path.abspath(arguments.db)) if arguments.db else None
-        skipped: list[str] = []
+        skipped: list[LeftOut] = []
         prepare = (lambda: prepare_catalog(with_linked_roots(arguments.source or (), skipped), arguments.git or (), skipped=skipped)) if managed else None
         anyio.run(_serve, database, managed, arguments.extra_source, prepare, skipped)
     except Exception:

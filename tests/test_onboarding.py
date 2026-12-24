@@ -21,7 +21,7 @@ from mcp_types import TextResourceContents
 from capalith.identity import BundleEntryError, hash_bundle
 from capalith.onboarding import prepare_catalog
 from capalith.store import Store, StoreError
-from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill, open_descriptors
+from tests.helpers import CATALOG_SETUP_MESSAGE, make_skill, open_descriptors, skipped_line
 from tests.test_intake import git, make_git_remote
 
 
@@ -558,7 +558,7 @@ class OnboardingTests(unittest.TestCase):
             make_skill(source, "kept-skill")
             bundle = make_skill(source, "linked-skill")
             (bundle / "references/linked").symlink_to(bundle / "SKILL.md")
-            reason = f"cannot use {bundle / 'references/linked'}: symbolic links are not supported"
+            link, reason = bundle / "references/linked", "symbolic links are not supported"
             homes = {host: str(root / host) for host in ("hermes", "claude", "codex")}
 
             async def exercise() -> None:
@@ -576,10 +576,10 @@ class OnboardingTests(unittest.TestCase):
                                 self.assertFalse(found.is_error, found.content)
                                 content = found.structured_content
                                 self.assertEqual("kept-skill", content["candidates"][0]["name"])
-                                self.assertEqual(f"Skipped while indexing: {reason}", content["skipped"])
+                                self.assertEqual(skipped_line(link, reason), content["skipped"])
                                 self.assertTrue(found.content[0].text.endswith(content["skipped"]))
                                 report = await session.call_tool("config_show", {})
-                                self.assertEqual([reason], report.structured_content["catalog"]["skipped_skills"])
+                                self.assertEqual([f"cannot use {link}: {reason}"], report.structured_content["catalog"]["skipped_skills"])
             anyio.run(exercise)
 
     def test_a_skill_with_invalid_front_matter_is_named_until_it_is_corrected(self) -> None:
@@ -588,7 +588,7 @@ class OnboardingTests(unittest.TestCase):
             make_skill(root / "skills", "kept-skill")
             broken = make_skill(root / "skills", "broken-skill") / "SKILL.md"
             broken.write_text("---\nname: broken-skill\ndescription: Use when: the user asks\n---\n")
-            reason = f"cannot use {broken}: line 3 has a colon inside the description; put the description in quotes"
+            reason = "line 3 has a colon inside the description; put the description in quotes"
 
             async def exercise() -> None:
                 parameters = StdioServerParameters(command=sys.executable, args=["-m", "capalith.mcp_server"],
@@ -599,11 +599,11 @@ class OnboardingTests(unittest.TestCase):
                         found = await session.call_tool("discover", {
                             "query": "broken-skill", "source_paths": [str(root / "skills")],
                             "host_homes": {host: str(root / host) for host in ("hermes", "claude", "codex")}})
-                        self.assertEqual(f"Skipped while indexing: {reason}", found.structured_content["skipped"])
-                        self.assertTrue(found.content[0].text.endswith(reason))
+                        self.assertEqual(skipped_line(broken, reason), found.structured_content["skipped"])
+                        self.assertTrue(found.content[0].text.endswith(found.structured_content["skipped"]))
                         for tool in ("config_show", "index_skills"):
                             report = await session.call_tool(tool, {})
-                            self.assertEqual([reason], report.structured_content["catalog"]["skipped_skills"], tool)
+                            self.assertEqual([f"cannot use {broken}: {reason}"], report.structured_content["catalog"]["skipped_skills"], tool)
                         broken.write_text('---\nname: broken-skill\ndescription: "Use when: the user asks"\n---\n')
                         report = await session.call_tool("index_skills", {})
                         self.assertNotIn("skipped_skills", report.structured_content["catalog"])
@@ -631,8 +631,8 @@ class OnboardingTests(unittest.TestCase):
                     self.assertNotIn("skipped", result.structured_content)
             result = anyio.run(managed_call, [], environment, "discover", {**query, "source_paths": [str(source)]})
             self.assertNotEqual("exact", result.structured_content["status"])
-            self.assertEqual(f"Skipped while indexing: cannot use {source / 'linked-skill'}: it links outside the folders in "
-                             "source_paths; add its target there to search it", result.structured_content["skipped"])
+            self.assertEqual(skipped_line(source / "linked-skill", "it links outside the folders in source_paths; "
+                                          "add its target there to search it"), result.structured_content["skipped"])
 
     @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
     def test_a_folder_that_cannot_be_read_is_named_and_the_other_skills_are_found(self) -> None:
@@ -666,8 +666,7 @@ class OnboardingTests(unittest.TestCase):
                         closed.chmod(0o700)
                     self.assertFalse(result.is_error, result.content)
                     self.assertEqual("exact", result.structured_content["status"])
-                    self.assertEqual(f"Skipped while indexing: cannot use {named}: Permission denied",
-                                     result.structured_content.get("skipped"))
+                    self.assertEqual(skipped_line(named, "Permission denied"), result.structured_content.get("skipped"))
 
     @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "POSIX non-root folder permissions")
     def test_an_added_folder_that_cannot_be_read_still_stops_the_setup(self) -> None:

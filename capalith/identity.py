@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from capalith.textsafe import visible
+from capalith.textsafe import LeftOut
 
 ARTIFACT_ID_DOMAIN = b"capalith-artifact-v1\0"
 BUNDLE_DIGEST_DOMAIN = b"capalith-bundle-v1\0"
@@ -23,6 +23,8 @@ _FileEntry = tuple[str, bytes, int, str, _Metadata]
 
 class BundleEntryError(Exception):
     """Raised when a skill entry is unsupported or changes while being read."""
+
+    left_out: LeftOut | None = None     # the entry and the reason, where one entry is to blame
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,9 @@ def artifact_id(source_id: str, bundle_path: str) -> str:
 
 
 def _entry_error(path: Path, reason: str) -> BundleEntryError:
-    return BundleEntryError(f"cannot use {path!s}: {reason}")
+    error = BundleEntryError(f"cannot use {path!s}: {reason}")
+    error.left_out = LeftOut.of(path, reason)
+    return error
 
 
 def _unreadable(path: Path, error: OSError) -> BundleEntryError:
@@ -82,7 +86,7 @@ def _require_directory(path: Path, file_stat: os.stat_result) -> None:
 
 
 def _list_directory(
-    path: Path, descriptor: int, skipped: list[str] | None = None
+    path: Path, descriptor: int, skipped: list[LeftOut] | None = None
 ) -> list[tuple[str, bytes, os.stat_result]]:
     """The entries of a held folder. A name that is not UTF-8 raises, or is noted in `skipped` when a list is given."""
     entries: list[tuple[str, bytes, os.stat_result]] = []
@@ -95,7 +99,7 @@ def _list_directory(
             refusal = _entry_error(path / name, "path is not valid UTF-8")
             if skipped is None:
                 raise refusal from error
-            skipped.append(visible(refusal))
+            skipped.append(refusal.left_out)
             continue
         try:
             entry_stat = fs.stat(name, dir_fd=descriptor, follow_symlinks=False)

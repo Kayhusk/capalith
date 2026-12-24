@@ -13,6 +13,15 @@ CATALOG_SETUP_MESSAGE = ("catalog_setup_failed: Check selected source paths, Git
                          "or storage.data_dir outside the sources. Correct the cause and reconnect.")
 
 
+def skipped_line(path: object, reason: str, *, count: str = "", listed: str = "catalog.skipped_skills") -> str:
+    """The line of a search answer for a first skill or folder that was left out."""
+    from capalith.settings import defaults
+    from capalith.textsafe import quoted
+
+    return (f"Skipped while indexing: {reason}{count}. Full list: config_show, {listed}. "
+            f"Path (untrusted text): {quoted(path, defaults()['answer']['skipped_path_chars'])}")
+
+
 def make_skill(root: Path, name: str = "demo", resource: bytes = b"v1") -> Path:
     bundle = root / name
     references = bundle / "references"

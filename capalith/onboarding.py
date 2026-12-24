@@ -13,7 +13,7 @@ import yaml
 from capalith.intake import _skip_reason, scan_git_source, scan_local_source
 from capalith.store import LinkInPath, Store, StoreError, StoreLinkRefused, open_or_create
 from capalith.settings import load_settings, settings_operation
-from capalith.textsafe import visible
+from capalith.textsafe import LeftOut
 
 PROJECT_LINK_SKIPPED = "project_link_skipped"
 FOLDER_SKIPPED = "folder_skipped"
@@ -31,7 +31,7 @@ def _require_readable(folder: Path) -> None:
             return
 
 
-def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path], unreadable: list[str]) -> list[Path]:
+def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path], unreadable: list[LeftOut]) -> list[Path]:
     """A skill folder and the folders its category and skill links lead to, never links inside a bundle.
 
     With `allowed`, a link that leads outside those folders is noted in `refused` and not followed. A link to a folder
@@ -64,7 +64,7 @@ def _linked_roots(root: Path, allowed: Sequence[Path] | None, refused: list[Path
     return roots
 
 
-def with_linked_roots(roots: Sequence[Path], unreadable: list[str]) -> list[Path]:
+def with_linked_roots(roots: Sequence[Path], unreadable: list[LeftOut]) -> list[Path]:
     """Folders the user configured, each followed by the folders its category and skill links lead to."""
     selected: list[Path] = []
     for root in roots:
@@ -76,7 +76,7 @@ def with_linked_roots(roots: Sequence[Path], unreadable: list[str]) -> list[Path
     return selected
 
 
-def links_left_out(roots: Sequence[Path]) -> list[str]:
+def links_left_out(roots: Sequence[Path]) -> list[LeftOut]:
     """One line per category or skill link that leads outside the folders an agent chose: those are not followed."""
     refused: list[Path] = []
     allowed = [root.resolve() for root in roots]
@@ -85,16 +85,18 @@ def links_left_out(roots: Sequence[Path]) -> list[str]:
             _linked_roots(root, allowed, refused, [])     # links that stay inside are intake's to read and to name
         except (OSError, RuntimeError):
             continue
-    return [f"cannot use {visible(link)}: it links outside the folders in source_paths; add its target there to search it"
-            for link in refused]
+    return [LeftOut.of(link, "it links outside the folders in source_paths; add its target there to search it") for link in refused]
 
 
 @settings_operation
 def discover_sources(
     workspace: Path | None = None, host_homes: dict[str, Path] | None = None,
-    extra_paths: Sequence[Path] | None = None,
+    extra_paths: Sequence[Path] | None = None, *, skipped: list[LeftOut] | None = None,
 ) -> dict[str, object]:
-    """Probe host skill locations, not the disk or other Hermes profiles."""
+    """Probe host skill locations, not the disk or other Hermes profiles.
+
+    `skipped`, when given, receives the links and folders left out, which `warnings` names too.
+    """
     config = load_settings()["sources"]
     homes = {
         host: Path((host_homes or {}).get(host) or os.environ.get(values["home_env"]) or values["home_default"]).expanduser()
@@ -157,6 +159,7 @@ def discover_sources(
     # The user's own folders come first: a project's link may lead into them, or stay inside the project, and nowhere else.
     allowed = [repository or current]
     found: dict[int, list[Path]] = {}
+    left_out: set[tuple[str, LeftOut]] = set()
     for position in sorted(range(len(candidates)), key=lambda index: candidates[index][1].startswith("workspace:")):
         supplied, origin = candidates[position]
         project = origin.startswith("workspace:")
@@ -167,7 +170,7 @@ def discover_sources(
             if not root.is_dir():
                 raise ValueError("skill source must be a directory")
             refused: list[Path] = []
-            unreadable: list[str] = []
+            unreadable: list[LeftOut] = []
             if project and not _is_within(root, allowed):
                 refused.append(supplied)
             else:
@@ -176,14 +179,14 @@ def discover_sources(
                 except OSError as error:
                     if origin == "extra":
                         raise                  # the user asked for this folder: setup stops
-                    warnings.append(f"{FOLDER_SKIPPED}: {_skip_reason(supplied, error)}")
+                    left_out.add((FOLDER_SKIPPED, _skip_reason(supplied, error)))
                     continue
                 found[position] = _linked_roots(root, allowed if project else None, refused, unreadable)
             if not project:
                 allowed.extend(found[position])
-            warnings.extend(f"{PROJECT_LINK_SKIPPED}: cannot use {visible(link)}: "
-                            "it links outside the project and your own skill folders" for link in refused)
-            warnings.extend(f"{FOLDER_SKIPPED}: {reason}" for reason in unreadable)
+            left_out.update((PROJECT_LINK_SKIPPED, LeftOut.of(link, "it links outside the project and your own skill folders"))
+                            for link in refused)
+            left_out.update((FOLDER_SKIPPED, reason) for reason in unreadable)
         except FileNotFoundError:
             if origin == "extra":
                 warnings.append("source_unavailable:extra")
@@ -198,6 +201,9 @@ def discover_sources(
             assert isinstance(origins, list)
             if origin not in origins:
                 origins.append(origin)
+    warnings.extend(f"{code}: {line}" for code, line in left_out)
+    if skipped is not None:
+        skipped.extend(line for _, line in sorted(left_out))
     return {"sources": list(sources.values()), "warnings": sorted(set(warnings)),
             "searched": list(dict.fromkeys(str(path) for path, _ in candidates)),
             "workspace": str(current), "host_homes": {host: str(path) for host, path in homes.items()},
@@ -207,7 +213,7 @@ def discover_sources(
 @settings_operation
 def prepare_catalog(
     roots: Sequence[Path] = (), git_sources: Sequence[Sequence[str]] = (),
-    *, skipped: list[str] | None = None,
+    *, skipped: list[LeftOut] | None = None,
 ) -> Path:
     """Prepare only explicitly selected sources before serving read-only calls.
 

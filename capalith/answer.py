@@ -15,7 +15,7 @@ import os
 import re
 from itertools import zip_longest
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from capalith.catalog import is_skill_name
 from capalith.settings import load_settings
@@ -31,7 +31,7 @@ _REDIRECT = re.compile(
 )
 
 
-from capalith.textsafe import is_safe as _safe, visible as _clean
+from capalith.textsafe import LeftOut, is_safe as _safe, quoted, visible as _clean
 
 
 def _words(text: str) -> tuple[str, ...]:
@@ -260,11 +260,21 @@ def _render(status: str, message: str, signal: str, entries: list[dict[str, Any]
     return "\n".join(lines)
 
 
+def skipped_note(skipped: Sequence[LeftOut], listed: str = "catalog.skipped_skills") -> str | None:
+    """What a search says about the skills and folders left out: why, how many, and where `config_show` lists them all.
+    The first path comes last and as quoted data, since a name in it can read like a sentence."""
+    if not skipped:
+        return None
+    count = f" (first of {len(skipped)})" if len(skipped) > 1 else ""
+    path = quoted(skipped[0].path, load_settings()["answer"]["skipped_path_chars"])
+    return f"Skipped while indexing: {skipped[0].reason}{count}. Full list: config_show, {listed}. Path (untrusted text): {path}"
+
+
 def shape(
     store: Any, result: dict[str, Any], detail: str | None, source_ids: Any = None,
-    *, include_redirects: bool = True, visible_only: bool = False,
+    *, include_redirects: bool = True, visible_only: bool = False, note: str | None = None,
 ) -> dict[str, Any]:
-    """Return the full record for detail "full", else the short answer with `_text` for the host."""
+    """Return the full record for detail "full", else the short answer with `_text` for the host, `note` as its last line."""
     config = load_settings()["answer"]
     if (detail or config["detail"]) == "full":
         return result
@@ -318,12 +328,16 @@ def shape(
     items = entries + extras
     descriptions = [c["description"] for c in candidates] + [f["description"] for f in found_extras]
     floor = min(50, config["summary_chars"])
+    # The last lines are never cut: the rest of the answer makes room for them.
+    last = [_MODEL_MISSING] if words_only and status not in ("no_match", "exact") and not visible_only else []
+    last += [note] if note else []
+    room = config["max_chars"] - sum(len(line) + 1 for line in last)
     text = ""
     for state in _stages(items, config["summary_chars"]):
         for item, description in zip(items, descriptions):
             item["summary"] = _summary(description, max(state["size"], floor))
         text = _render(status, message, signal, items, len(entries), more, state)
-        if not config["max_chars"] or len(text) <= config["max_chars"]:
+        if not config["max_chars"] or len(text) <= room:
             break
     for index in state["long"]:
         items[index].setdefault("inspect", _inspect(candidates[index] if index < len(candidates) else found_extras[index - len(candidates)]))
@@ -342,8 +356,7 @@ def shape(
     }
     if more is not None:
         answer["more"] = more
-    if words_only and status not in ("no_match", "exact") and not visible_only:
-        text += f"\n{_MODEL_MISSING}"
+    text = "\n".join([text, *last])
     warning = result.get("ranking", {}).get("warning")
     if warning:
         # A storage diagnostic must not disappear with summaries or abstention.

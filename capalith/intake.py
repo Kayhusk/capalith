@@ -25,7 +25,7 @@ from capalith.identity import (
 )
 from capalith.store import ArtifactObservation, GitRevision, Source, Store, StoreError
 from capalith.settings import load_settings, settings_operation
-from capalith.textsafe import visible
+from capalith.textsafe import LeftOut
 
 _OpenBundle = tuple[str, int, _Metadata]
 _Discovery = tuple[Path, list[int], tuple[_OpenBundle, ...]]
@@ -82,13 +82,18 @@ def _observe_bundle(
     )
 
 
-def _skip_reason(folder: Path, error: Exception) -> str:
+def _skip_reason(folder: Path, error: Exception) -> LeftOut:
     """Why one skill or folder is left out. A shortage in this process says nothing about that skill, so it still raises."""
     cause = error if isinstance(error, OSError) else error.__cause__
     if isinstance(cause, OSError) and cause.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM):
         raise error
-    text = str(_unreadable(folder, error)) if isinstance(error, OSError) else str(error)
-    return visible(text if str(folder) in text else f"cannot use {folder}: {text}")
+    if isinstance(error, OSError):
+        error = _unreadable(folder, error)
+    if isinstance(error, BundleEntryError) and error.left_out is not None:
+        return error.left_out
+    # The text of a system error can hold a file name: that belongs in the full line, not in the reason.
+    reason = cause.strerror or "it could not be read" if isinstance(cause, OSError) else str(error)
+    return LeftOut.of(folder, reason, f"cannot use {folder}: {error}")
 
 
 @lru_cache(maxsize=1)
@@ -310,8 +315,8 @@ def _stage_git_source(
             if mode in (b"120000", b"160000")
         )
 
-        def link_reason(path_parts: tuple[str, ...]) -> str:
-            return visible(f"cannot use {'/'.join(path_parts)} in {source.locator}: symbolic links and submodules are not supported")
+        def link_reason(path_parts: tuple[str, ...]) -> LeftOut:
+            return LeftOut.of(f"{'/'.join(path_parts)} in {source.locator}", "symbolic links and submodules are not supported")
 
         skipped = {"/".join(parts[:-1]) or ".": link_reason(parts) for parts in unsupported_paths if parts[-1] == "SKILL.md"}
 
@@ -427,7 +432,7 @@ def _stage_git_source(
         for observation in observations:
             if observation.catalog.problem:            # stored, but no search can find it
                 file = "SKILL.md" if observation.bundle_path == "." else f"{observation.bundle_path}/SKILL.md"
-                skipped[observation.bundle_path] = visible(f"cannot use {file} in {source.locator}: {observation.catalog.problem}")
+                skipped[observation.bundle_path] = LeftOut.of(f"{file} in {source.locator}", observation.catalog.problem)
         return GitRevision(requested_ref, resolved_commit), observations, skipped
 
 
@@ -446,7 +451,7 @@ def _close_descriptors(descriptors: list[int]) -> None:
             pass
 
 
-def _discover(source_root: Path, skipped: list[str] | None = None) -> _Discovery:
+def _discover(source_root: Path, skipped: list[LeftOut] | None = None) -> _Discovery:
     """The skill folders of a source, held open. With `skipped`, an unreadable folder or name below the root is noted
     there and passed over; without it, or for the root itself, it raises."""
     supplied = Path(source_root)
@@ -603,7 +608,7 @@ def _verify_bundle_paths(
 
 def scan_local_source(store: Store, source_id: str) -> ScanResult:
     source = store.get_source(source_id, require_enabled=True)
-    skipped: list[str] = []
+    skipped: list[LeftOut] = []
     root, descriptors, bundles = _discover(Path(source.locator), skipped)
     try:
         kept: list[_OpenBundle] = []
@@ -617,7 +622,7 @@ def scan_local_source(store: Store, source_id: str) -> ScanResult:
                 skipped.append(_skip_reason(root if bundle_path == "." else root / bundle_path, error))
                 continue
             if observations[-1].catalog.problem:       # stored, but no search can find it
-                skipped.append(visible(f"cannot use {root / bundle_path / 'SKILL.md'}: {observations[-1].catalog.problem}"))
+                skipped.append(LeftOut.of(root / bundle_path / "SKILL.md", observations[-1].catalog.problem))
             kept.append(bundle)
         _verify_bundle_paths(root, descriptors[0], tuple(kept))
     finally:
