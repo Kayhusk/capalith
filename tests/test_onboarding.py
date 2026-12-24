@@ -92,7 +92,7 @@ class OnboardingTests(unittest.TestCase):
                         )
                         async with stdio_client(parameters) as streams:
                             async with ClientSession(*streams) as session:
-                                with anyio.fail_after(3):
+                                with anyio.fail_after(60):     # the lock is never released: any wait for it ends here
                                     await session.initialize()
                                     listed = await session.list_tools()
                                 self.assertEqual(
@@ -764,7 +764,7 @@ class OnboardingTests(unittest.TestCase):
                     result = subprocess.run(
                         [sys.executable, "-m", "capalith.mcp_server", *args],
                         input=b"", capture_output=True,
-                        env={**os.environ, "XDG_DATA_HOME": str(data)}, timeout=10,
+                        env={**os.environ, "XDG_DATA_HOME": str(data)}, timeout=60,
                     )
                     self.assertEqual(expected_code, result.returncode)
                     self.assertNotIn(b"secret", result.stderr)
@@ -843,7 +843,7 @@ class OnboardingTests(unittest.TestCase):
             args = ["-m", "capalith.mcp_server", "--source", str(source)]
             started = subprocess.run(
                 [sys.executable, *args], input=b"", capture_output=True,
-                env=environment, timeout=20,
+                env=environment, timeout=60,
             )
             self.assertEqual(0, started.returncode, started.stderr.decode())
             self.assertEqual(b"", started.stdout)

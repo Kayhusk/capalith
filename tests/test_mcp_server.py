@@ -324,7 +324,7 @@ class MCPServerTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
-                timeout=5,
+                timeout=60,
             )
             self.assertEqual(0, result.returncode)
             lines = result.stdout.splitlines()

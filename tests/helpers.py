@@ -1,7 +1,10 @@
+import contextlib
 import os
 import subprocess
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, Iterator
+from unittest.mock import patch
 
 if TYPE_CHECKING:
     from capalith.store import Store
@@ -119,3 +122,36 @@ def process_running(pid: int) -> bool:
             process.Close()
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="strict", check=False).stdout.strip()
     return bool(state and not state.startswith("Z"))
+
+
+class _DeadlineWhen:
+    """Passes when something has happened, not at a point in time, so no test races a starting process.
+
+    The exchange only asks how much time is left: again and again on POSIX, once on Windows, where the answer waits.
+    """
+
+    def __init__(self, happened: Callable[[], bool]) -> None:
+        self.happened = happened
+        self.limit = time.monotonic() + 60     # only ends a test whose event never comes
+
+    def __sub__(self, now: float) -> float:
+        passed = self.happened() or time.monotonic() > self.limit
+        while os.name == "nt" and not passed:
+            time.sleep(0.01)
+            passed = self.happened() or time.monotonic() > self.limit
+        return -1.0 if passed else 0.02
+
+
+@contextlib.contextmanager
+def exchange_deadline_when(happened: Callable[[], bool]) -> Iterator[list[float]]:
+    """The real worker exchange, out of time once `happened`; yields the deadlines that the code itself set."""
+    from capalith import ranking
+
+    exchange, asked = ranking._exchange, []
+
+    def run(command, payload, environment, deadline, limit, **options):
+        asked.append(deadline)
+        return exchange(command, payload, environment, _DeadlineWhen(happened), limit, **options)
+
+    with patch.object(ranking, "_exchange", run):
+        yield asked

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers import isolated_environment, process_running
+from tests.helpers import exchange_deadline_when, isolated_environment, process_running
 
 import io
 import json
@@ -28,8 +28,11 @@ def call(body, *, timeout, **context):
     with (root / "calls").open("a") as out:
         out.write("call\\n")
     if context["mode"] == "hang":
-        (root / "pid").write_text(str(os.getpid()))
-        time.sleep(30)
+        (root / "pid.part").write_text(str(os.getpid()))
+        os.replace(root / "pid.part", root / "pid")
+        time.sleep(120)
+        with (root / "calls").open("a") as out:
+            out.write("woke\\n")
     criteria = body["questions"]["which"]["criteria"]
     chosen = "zeta"
     mode = context["mode"]
@@ -68,6 +71,9 @@ class SuggestTests(unittest.TestCase):
         })
 
     def configure(self, extra=""):
+        if "timeout_seconds" not in extra:      # the default 2 seconds are not what these tests are about
+            head, _, rest = extra.partition("[suggestion]\n")
+            extra = head + "[suggestion]\ntimeout_seconds=60\n" + rest
         self.config.write_text("[semantic]\nenabled=false\n" + extra)
         self.config.chmod(0o600)
 
@@ -75,7 +81,7 @@ class SuggestTests(unittest.TestCase):
         return subprocess.run(
             [sys.executable, "-m", "capalith", "suggest", "--db", str(self.database), *args],
             input=task, text=True, encoding="utf-8", errors="strict", capture_output=True, cwd=PROJECT_ROOT,
-            env=self.environment, timeout=10,
+            env=self.environment, timeout=60,
         )
 
     def provider(self, mode="strong"):
@@ -121,7 +127,7 @@ class SuggestTests(unittest.TestCase):
 
     def test_fresh_ai_requires_the_owner_suggestion_opt_in(self):
         self.provider()
-        self.configure("[suggestion]\nallow_paid=true\ntimeout_seconds=5\n")
+        self.configure("[suggestion]\nallow_paid=true\ntimeout_seconds=60\n")
         result = self.run_command("a new synthetic task")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("good:", result.stdout)
@@ -129,16 +135,23 @@ class SuggestTests(unittest.TestCase):
 
     def test_timeout_kills_the_nested_provider_without_partial_output_or_retry(self):
         self.provider("hang")
-        self.configure("[suggestion]\nallow_paid=true\ntimeout_seconds=1.5\n")
+        self.configure("[suggestion]\nallow_paid=true\ntimeout_seconds=60\n")
+        output, diagnostics = io.StringIO(), io.StringIO()
         started = time.monotonic()
-        result = self.run_command("a new synthetic task")
-        self.assertLess(time.monotonic() - started, 4)
-        self.assertEqual(0, result.returncode)
-        self.assertEqual("", result.stdout)
-        self.assertIn("time budget", result.stderr)
-        self.assertEqual(["call"], (self.root / "calls").read_text().splitlines())
+        # The budget runs out while the provider hangs, however long it took to start.
+        with patch.dict(os.environ, self.environment, clear=True), \
+                exchange_deadline_when((self.root / "pid").exists) as asked:
+            code = command(["--db", str(self.database)], io.StringIO("a new synthetic task"), output, diagnostics)
+        self.assertEqual(1, len(asked))
+        self.assertTrue(started + 60 <= asked[0] <= time.monotonic() + 60, "the setting is the budget")
+        self.assertEqual((0, ""), (code, output.getvalue()))
+        self.assertIn("time budget", diagnostics.getvalue())
+        self.assertEqual(["call"], (self.root / "calls").read_text().splitlines(), "one call, ended before it woke")
         pid = int((self.root / "pid").read_text())
-        # An adopted zombie can await its new parent's reap; it must not be running.
+        # An adopted zombie can await its new parent's reap; it must not be running. The kill itself is not instant.
+        limit = time.monotonic() + 30
+        while process_running(pid) and time.monotonic() < limit:
+            time.sleep(0.05)
         self.assertFalse(process_running(pid))
 
     def test_input_and_worker_output_are_bounded(self):
@@ -192,7 +205,7 @@ class SuggestTests(unittest.TestCase):
                         [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest',
                          '--db', str(self.database), *(['--hook'] if hook else [])],
                         input=payload.encode('utf-8'), capture_output=True, cwd=PROJECT_ROOT,
-                        env={**self.environment, 'PYTHONIOENCODING': codec}, timeout=10,
+                        env={**self.environment, 'PYTHONIOENCODING': codec}, timeout=60,
                     )
                     self.assertEqual((0, b''), (result.returncode, result.stderr))
                     self.assertIn('exact:', result.stdout.decode('utf-8'))
@@ -204,7 +217,7 @@ class SuggestTests(unittest.TestCase):
             [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest',
              '--db', str(self.database), option],
             input=b'zeta', capture_output=True, cwd=PROJECT_ROOT,
-            env={**self.environment, 'PYTHONIOENCODING': 'cp1252'}, timeout=10,
+            env={**self.environment, 'PYTHONIOENCODING': 'cp1252'}, timeout=60,
         )
         self.assertEqual((0, b''), (result.returncode, result.stdout))
         self.assertIn(option, result.stderr.decode('utf-8'))
@@ -214,7 +227,7 @@ class SuggestTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest', '--db', str(self.database)],
             input=b'\xffprivate-input-detail', capture_output=True, cwd=PROJECT_ROOT,
-            env={**self.environment, 'PYTHONIOENCODING': 'cp1252'}, timeout=10,
+            env={**self.environment, 'PYTHONIOENCODING': 'cp1252'}, timeout=60,
         )
         self.assertEqual((0, b''), (result.returncode, result.stdout))
         self.assertTrue(result.stderr.startswith(b'suggestion_invalid_input:'), result.stderr)

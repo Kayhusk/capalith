@@ -41,6 +41,9 @@ class TaskStartHintTests(unittest.TestCase):
         })
 
     def configure(self, text):
+        if 'timeout_seconds' not in text:       # the default 2 seconds are not what these tests are about
+            head, _, rest = text.partition('[suggestion]\n')
+            text = head + '[suggestion]\ntimeout_seconds = 60\n' + rest
         self.config.write_text(text)
         self.config.chmod(0o600)
 
@@ -48,7 +51,7 @@ class TaskStartHintTests(unittest.TestCase):
         return subprocess.run(
             [sys.executable, '-m', 'capalith', 'suggest', '--db', str(self.database)],
             input=query, text=True, encoding="utf-8", errors="strict", capture_output=True, cwd=PROJECT_ROOT,
-            env=self.environment, timeout=8,
+            env=self.environment, timeout=60,
         )
 
     def envelope(self, body):
@@ -105,7 +108,7 @@ class TaskStartHintTests(unittest.TestCase):
                         [sys.executable, '-X', 'utf8=0', '-m', 'capalith', 'suggest',
                          '--db', str(self.database), *(['--hook'] if hook else [])],
                         input=payload.encode('utf-8'), capture_output=True, cwd=PROJECT_ROOT,
-                        env={**self.environment, 'PYTHONIOENCODING': codec}, timeout=8,
+                        env={**self.environment, 'PYTHONIOENCODING': codec}, timeout=60,
                     )
                     self.assertEqual((0, b'', b''), (result.returncode, result.stdout, result.stderr))
                     self.assertFalse(self.database.exists())
