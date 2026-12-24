@@ -135,7 +135,11 @@ def _verify_model_directory(directory: Path) -> Path:
 
 def _build_model(directory: str, identity: str, name: str, threads: int):
     verified = _verify_model_directory(Path(directory))
+    # ONNX Runtime's official builds report usage by default. Its Privacy.md names both switches: the variable, read when
+    # the library starts, on Linux and macOS, and the call on Windows.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     try:
+        importlib.import_module("onnxruntime").disable_telemetry_events()
         TextEmbedding = importlib.import_module("fastembed").TextEmbedding
 
         return TextEmbedding(

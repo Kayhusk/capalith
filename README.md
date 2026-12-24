@@ -376,7 +376,7 @@ python3 -m capalith.semantic provision
 python3 -m capalith.semantic verify
 ```
 
-The semantic model uses the network only during `python3 -m capalith.semantic provision`; its scans and queries use local files with `local_files_only=True`. An enabled AI ranking transport separately sends explicit search inputs to its provider as described above.
+The semantic model uses the network only during `python3 -m capalith.semantic provision`; its scans and queries use local files with `local_files_only=True`. ONNX Runtime, the library that runs the model, reports usage to its maker by default; Capalith turns that off before the library loads. On Windows the library can still write one start-up event to the system's own tracing, which is recorded only while a trace session is running. An enabled AI ranking transport separately sends explicit search inputs to its provider as described above.
 
 ## Advanced: manage a catalog through the CLI
 

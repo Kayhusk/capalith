@@ -7,15 +7,19 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from capalith import semantic
 from capalith.settings import SettingsError, defaults, load_settings
+from tests.helpers import isolated_environment
 
 
 class FakeModel:
@@ -61,6 +65,43 @@ def set_idle(seconds: float) -> None:
     config = Path(os.environ["CAPALITH_CONFIG"])
     config.write_text(f"version = 1\n[semantic]\nidle_release_seconds = {seconds}\n")
     config.chmod(0o600)
+
+
+class ModelLibraryTests(unittest.TestCase):
+    def test_usage_reporting_is_off_before_the_model_library_loads(self):
+        order: list[object] = []
+
+        def load(name):
+            order.append((name, os.environ.get("ORT_DISABLE_TELEMETRY")))
+            return SimpleNamespace(disable_telemetry_events=lambda: order.append("events off"),
+                                   TextEmbedding=lambda **options: order.append("built"))
+
+        for before in ({}, {"ORT_DISABLE_TELEMETRY": "0"}):
+            order.clear()
+            with self.subTest(before=before), patch.dict(os.environ, before), \
+                    patch.object(semantic, "_verify_model_directory", lambda directory: directory), \
+                    patch.object(semantic.importlib, "import_module", load):
+                if not before:
+                    os.environ.pop("ORT_DISABLE_TELEMETRY", None)
+                semantic._build_model("/model", "key", "name", 1)
+                self.assertEqual([("onnxruntime", "1"), "events off", ("fastembed", "1"), "built"], order)
+
+    def test_a_search_leaves_no_device_record_in_the_home_folder(self):
+        try:
+            model = semantic._verify_model_directory(semantic.model_directory())
+        except semantic.SemanticUnavailable:
+            self.skipTest("the search model is not installed here")
+        with tempfile.TemporaryDirectory() as home:
+            environment = isolated_environment({
+                "PATH": os.environ["PATH"], "PYTHONPATH": str(Path(semantic.__file__).parents[1]),
+                "HOME": home, "CAPALITH_SEMANTIC_MODEL": str(model),
+            })
+            done = subprocess.run(
+                [sys.executable, "-c", "from capalith import semantic; print(len(semantic.embed_query('tune a violin')))"],
+                env=environment, cwd=home, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual((0, str(semantic.dimensions() * 4)), (done.returncode, done.stdout.strip()), done.stderr)
+            self.assertEqual([], [str(path) for path in Path(home).rglob("*") if path.is_file()])
 
 
 class IdleReleaseTests(unittest.TestCase):
