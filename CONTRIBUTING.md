@@ -1,6 +1,6 @@
 # Contributing to Capalith
 
-Thanks for looking. Capalith is a young project, so the most useful things you can send are clear bug reports, small fixes and test cases. This checkout prepares the 0.3.0 public beta for native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. See the [platform coverage and limits](README.md#connect-and-use) and the [version and upgrade policy](README.md#versions-and-upgrades).
+Thanks for looking. Capalith is a young project, so the most useful things you can send are clear bug reports, small fixes and test cases. Version 0.3.0 is a public beta for native Windows and Linux on x86_64 and macOS on Apple silicon, with Python 3.11 or 3.12. See the [platform coverage and limits](README.md#connect-and-use) and the [version and upgrade policy](README.md#versions-and-upgrades).
 
 ## Before you start
 

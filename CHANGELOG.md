@@ -1,10 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The README installs Capalith from PyPI with `uv tool install --python 3.11 capalith`; 0.3.0 is the first version there. That command can leave an earlier installed version in place, so the README also gives the one that updates it. The README install check runs that command as written, then runs it again with only the package name replaced by the built wheel. It stops before installing anything if the README names any other package, version or file.
+
 ## 0.3.0 (2026-12-24)
 
-- Prepare a public beta with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds two optional settings, `answer.max_redirect_lookups` and `answer.skipped_path_chars`, and no new catalog format beyond 0.2.4: upgrade every program that shares a settings file before you use them, because earlier versions refuse keys they don't know. Follow the earlier upgrade notes if you are coming from an older version.
+- First public beta, with a versioning rule: starting with 0.3.0, required settings changes, catalog migrations or re-indexing belong in a minor release with upgrade instructions. Patch releases keep existing settings and catalogs compatible. This release adds two optional settings, `answer.max_redirect_lookups` and `answer.skipped_path_chars`, and no new catalog format beyond 0.2.4: upgrade every program that shares a settings file before you use them, because earlier versions refuse keys they don't know. Follow the earlier upgrade notes if you are coming from an older version.
 - Add checks that install the README's published wheel and the built candidate in separate clean homes, provision and verify the model, connect Claude Code, register Codex and search example skills through the installed server. They require no login or API key. They passed on GitHub's hosted Linux, macOS (macos-15) and Windows runners, and the full suite passed on macOS arm64 with Python 3.11 and 3.12. Desktop installation and a model choosing a tool remain outside this proof.
-- Keep the README on the labelled, published 0.2.4 install until 0.3.0 is available. The package description is ready for its PyPI reader; the README switches to that command only after publication is verified.
+- The README inside this release still shows the 0.2.4 install command, because it was written before 0.3.0 was on PyPI. The package description on PyPI has the 0.3.0 command.
 
 ### Fixed
 

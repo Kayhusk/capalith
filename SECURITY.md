@@ -20,7 +20,7 @@ Please give us reasonable time to fix a problem before you describe it publicly.
 
 ## Supported versions
 
-Only the latest published release gets security fixes. The [README](README.md) distinguishes the available release from the 0.3.0 beta preparation.
+Only the latest published release gets security fixes. The [README](README.md) names it and says how to install it.
 
 ## What counts
 
