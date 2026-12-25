@@ -1,7 +1,7 @@
 """Run README installation/connection commands outside the checkout, with no credentials.
 
-Only the candidate pass replaces the released wheel operand with the built wheel.
-The release pass executes the README literally. Neither imports the checkout.
+Only the candidate pass replaces the package name with the built wheel.
+The release pass executes the README literally, so it installs from PyPI. Neither imports the checkout.
 """
 from __future__ import annotations
 
@@ -35,6 +35,13 @@ def instructions(text: str) -> dict:
         raise ValueError("README needs exactly one marked search query")
     blocks["query"] = query[0]
     return blocks
+
+
+def candidate_install(commands: list[list[str]], wheel: Path, package: str) -> list[list[str]]:
+    """The README's install command with only its operand, the package name, replaced by the built wheel."""
+    if len(commands) != 1 or commands[0][-1] != package:
+        raise ValueError(f"README needs exactly one install command ending in {package}")
+    return [[*commands[0][:-1], str(wheel)]]
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -104,6 +111,9 @@ def check(root: Path, wheel: Path | None) -> None:
     root.mkdir(parents=True, mode=0o700)  # Existing runs are never reused.
     policy = json.loads((ROOT / "tools/stranger-install.json").read_text())
     commands = instructions((ROOT / "README.md").read_text(encoding="utf-8"))
+    passes = [("release", commands["install"])]
+    if wheel:
+        passes.append(("candidate", candidate_install(commands["install"], wheel, policy["package"])))
     bootstrap_env = environment(root / "bootstrap-home")
     workspace = root / "workspace"
     workspace.mkdir()
@@ -125,7 +135,7 @@ def check(root: Path, wheel: Path | None) -> None:
     run(["npm", "install", "--prefix", str(clients), "--no-audit", "--no-fund",
          "@anthropic-ai/claude-code@" + policy["claude_code"], "@openai/codex@" + policy["codex"]],
         cwd=workspace, env=bootstrap_env, timeout=timeout)
-    for label, candidate in [("release", None), *([("candidate", wheel)] if wheel else [])]:
+    for label, install in passes:
         before = time.monotonic()
         location = root / label
         env = environment(location)
@@ -133,14 +143,9 @@ def check(root: Path, wheel: Path | None) -> None:
                                       str(clients / "node_modules/.bin"), env["PATH"]])
         skills = Path(env["CLAUDE_CONFIG_DIR"]) / "skills"
         shutil.copytree(ROOT / "tests/fixtures/stranger-skills", skills)
-        for command in commands["install"]:
-            argv = list(command)
-            if candidate:
-                assert len(commands["install"]) == 1 and argv[-1].endswith(".whl"), "README wheel operand missing"
-                argv[-1] = str(candidate)
-                print("Candidate pass: only the README's released wheel operand is replaced.", flush=True)
-            run(argv, cwd=workspace, env=env, timeout=timeout)
-        for command in commands["model"] + commands["connect"]:
+        if label == "candidate":
+            print("Candidate pass: only the README's package name is replaced, by the built wheel.", flush=True)
+        for command in install + commands["model"] + commands["connect"]:
             run(command, cwd=workspace, env=env, timeout=timeout)
         connected = False
         for command in commands["check"]:
