@@ -1,5 +1,5 @@
 {
-  "package": "capalith",
+  "install": "uv tool install --python 3.11 capalith",
   "uv": "0.14.0",
   "claude_code": "2.1.357",
   "codex": "0.180.0",

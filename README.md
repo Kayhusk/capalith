@@ -129,7 +129,7 @@ The earlier Linux installation measurement used about 300 MB of disk, plus about
    uv tool install --python 3.11 capalith
    ```
 
-   If an earlier version is already installed, this command ends without an error and leaves it in place: run `uv tool install --python 3.11 --upgrade capalith` to update it, then `capalith --version` to see the version.
+   If an earlier version is already installed, this command can end without an error and leave it in place: run `uv tool install --python 3.11 --upgrade capalith` to update it, then `capalith --version` to see the version.
 
    Python 3.12 can be selected with `--python 3.12`. To install from source instead, download or clone this version, open a terminal beside `pyproject.toml`, and run `uv tool install --python 3.11 .`.
 

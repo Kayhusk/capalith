@@ -37,11 +37,14 @@ def instructions(text: str) -> dict:
     return blocks
 
 
-def candidate_install(commands: list[list[str]], wheel: Path, package: str) -> list[list[str]]:
-    """The README's install command with only its operand, the package name, replaced by the built wheel."""
-    if len(commands) != 1 or commands[0][-1] != package:
-        raise ValueError(f"README needs exactly one install command ending in {package}")
-    return [[*commands[0][:-1], str(wheel)]]
+def install_passes(commands: list[list[str]], expected: str, wheel: Path | None) -> list[tuple[str, list[list[str]]]]:
+    """The README's install command as written, then with only its last word, the package name, replaced by the built wheel."""
+    if commands != [shlex.split(expected)]:
+        raise ValueError(f"README's marked install block must be exactly: {expected}")
+    passes = [("release", commands)]
+    if wheel:
+        passes.append(("candidate", [[*commands[0][:-1], str(wheel)]]))
+    return passes
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -111,9 +114,7 @@ def check(root: Path, wheel: Path | None) -> None:
     root.mkdir(parents=True, mode=0o700)  # Existing runs are never reused.
     policy = json.loads((ROOT / "tools/stranger-install.json").read_text())
     commands = instructions((ROOT / "README.md").read_text(encoding="utf-8"))
-    passes = [("release", commands["install"])]
-    if wheel:
-        passes.append(("candidate", candidate_install(commands["install"], wheel, policy["package"])))
+    passes = install_passes(commands["install"], policy["install"], wheel)
     bootstrap_env = environment(root / "bootstrap-home")
     workspace = root / "workspace"
     workspace.mkdir()

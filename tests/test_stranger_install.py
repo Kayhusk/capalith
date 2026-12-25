@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.check_stranger_install import ROOT, candidate_install, check, environment, instructions, run
+from tools.check_stranger_install import ROOT, check, environment, install_passes, instructions, run
 
 WHEEL = Path("dist") / "capalith-0.0.0-py3-none-any.whl"
 
@@ -23,27 +23,34 @@ class StrangerInstallTests(unittest.TestCase):
         self.assertEqual([command, command], blocks)
 
     def test_the_candidate_pass_replaces_only_the_package_name(self):
-        package = json.loads((ROOT / "tools/stranger-install.json").read_text(encoding="utf-8"))["package"]
+        expected = json.loads((ROOT / "tools/stranger-install.json").read_text(encoding="utf-8"))["install"]
         commands = instructions((ROOT / "README.md").read_text(encoding="utf-8"))["install"]
-        before = [list(command) for command in commands]
-        self.assertEqual([["uv", "tool", "install", "--python", "3.11", str(WHEEL)]],
-                         candidate_install(commands, WHEEL, package))
-        self.assertEqual(before, commands)      # the public pass still runs the README's own words
+        start = ["uv", "tool", "install", "--python", "3.11"]
+        public = ("release", [[*start, "capalith"]])      # the README's own words
+        self.assertEqual([public, ("candidate", [[*start, str(WHEEL)]])], install_passes(commands, expected, WHEEL))
+        self.assertEqual([public], install_passes(commands, expected, None))
 
-    def test_an_unexpected_install_operand_stops_the_check_before_anything_runs(self):
+    def test_any_other_install_command_stops_the_check_before_anything_runs(self):
         start = ["uv", "tool", "install", "--python", "3.11"]
         old_wheel = "https://github.com/Kayhusk/capalith/releases/download/v0.2.4/capalith-0.2.4-py3-none-any.whl"
         wrong = {operand: [[*start, operand]] for operand in (
             "capalith-mcp", "capalit", "Capalith", "capalith==0.2.4", "capalith[extra]", "./capalith", ".", old_wheel)}
         wrong["option after the name"] = [[*start, "capalith", "--force"]]
         wrong["second command"] = [[*start, "capalith"], [*start, "capalith"]]
+        # The last word is right in all of these; another one is not.
+        wrong["extra dependency"] = [[*start, "--with", "requests", "capalith"]]
+        wrong["another source"] = [[*start, "--from", "capalith-mcp", "capalith"]]
+        wrong["second package"] = [[*start, "other", "capalith"]]
+        wrong["another Python"] = [["uv", "tool", "install", "--python", "3.12", "capalith"]]
+        wrong["pip"] = [["pip", "install", "capalith"]]
         for label, commands in wrong.items():
-            with self.subTest(label), tempfile.TemporaryDirectory() as folder, \
-                 patch("tools.check_stranger_install.instructions", return_value={"install": commands}), \
-                 patch("tools.check_stranger_install.run") as runner:
-                with self.assertRaisesRegex(ValueError, "exactly one install command ending in capalith"):
-                    check(Path(folder) / "run", WHEEL)
-                runner.assert_not_called()
+            for wheel in (WHEEL, None):
+                with self.subTest(label, wheel=wheel), tempfile.TemporaryDirectory() as folder, \
+                     patch("tools.check_stranger_install.instructions", return_value={"install": commands}), \
+                     patch("tools.check_stranger_install.run") as runner:
+                    with self.assertRaisesRegex(ValueError, "must be exactly: uv tool install --python 3.11 capalith"):
+                        check(Path(folder) / "run", wheel)
+                    runner.assert_not_called()
 
     def piped_output(self, payload: bytes):
         with tempfile.TemporaryDirectory() as folder:
