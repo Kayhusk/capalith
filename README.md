@@ -16,7 +16,7 @@ Install it from PyPI with [uv](https://docs.astral.sh/uv/getting-started/install
 uv tool install --python 3.11 capalith
 ```
 
-Then run `capalith-model provision` and connect your agent. The [full steps](#full-installation) say what each one does.
+Then run `capalith-model provision` and connect your agent. The [full steps](#full-installation) say what each one does and how to update an earlier version.
 
 Capalith is a local-first catalog for portable agent skills. It indexes each skill with its supporting files from local directories or Git branches and tags. Search returns ranked matches, declared relationships, and the IDs a host needs to read a selected skill.
 
@@ -128,6 +128,8 @@ The earlier Linux installation measurement used about 300 MB of disk, plus about
    ```bash
    uv tool install --python 3.11 capalith
    ```
+
+   If an earlier version is already installed, this command ends without an error and leaves it in place: run `uv tool install --python 3.11 --upgrade capalith` to update it, then `capalith --version` to see the version.
 
    Python 3.12 can be selected with `--python 3.12`. To install from source instead, download or clone this version, open a terminal beside `pyproject.toml`, and run `uv tool install --python 3.11 .`.
 

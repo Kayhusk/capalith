@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The README installs Capalith from PyPI with `uv tool install --python 3.11 capalith`; 0.3.0 is the first version there. The README install check runs that command as written, then runs it again with only the package name replaced by the built wheel. It stops before installing anything if the README names any other package, version or file.
+- The README installs Capalith from PyPI with `uv tool install --python 3.11 capalith`; 0.3.0 is the first version there. That command leaves an earlier installed version in place, so the README also gives the one that updates it. The README install check runs that command as written, then runs it again with only the package name replaced by the built wheel. It stops before installing anything if the README names any other package, version or file.
 
 ## 0.3.0 (2026-12-24)
 
